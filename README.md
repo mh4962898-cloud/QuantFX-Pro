@@ -21,3 +21,12 @@ One position at a time; stop takes precedence when both stop and target occur in
 Candlestick charts, trade exports, test fixtures, strategy optimization with out-of-sample validation, and additional CSV formats.
 
 Contributions and reproducible bug reports are welcome. For educational research only; not financial advice.
+
+## XAUUSD M5 Research Lab
+
+- [Open research lab](https://mh4962898-cloud.github.io/QuantFX-Pro/research.html)
+- [Engine source](m5-engine.js)
+- [Historical validation report](VALIDATION-M5.md)
+- [Third-party XAUUSD M5 sample](https://github.com/getdata-finance/xauusd-5m-ohlcv-metals-historical-data/blob/main/XAUUSD_5m.csv) (publisher's historical data; not independently reconciled to broker prices).
+
+The M5 lab uses EMA, ADX and ATR with chronological walk-forward windows, a separate final 20% holdout, estimated trading costs and trade CSV export. In the reported sample it did **not** meet the minimum trade count or win-rate research targets. The original index.html is retained. The eight engine checks used synthetic test fixtures only; browser deployment and live trading have not been independently validated. No claim of future profitability.
