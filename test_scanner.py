@@ -4,10 +4,15 @@ import scanner as s
 
 end = s.datetime(2026,12,18,9,35,tzinfo=s.IST)
 def fixture(d=1):
-    data = [[(end-i*s.STEP).isoformat(),100,101,99,100,100] for i in range(21,0,-1)]
-    for i in range(17):
-        data[i][0] = (end-s.timedelta(days=1)+i*s.STEP).isoformat()
-    data[-1][1:] = [100,104,96,100+3*d,250]
+    data = []
+    for i in range(150):
+        t = end.replace(hour=9,minute=15)-s.timedelta(days=2-i//75)+i%75*s.STEP
+        price = 100+(i-149)*.05*d
+        data.append([t.isoformat(),price,price+.5,price-.5,price,100])
+    for i,delta in enumerate((-.2,.2,.5,3)):
+        c=100+d*delta
+        data.append([(end-(4-i)*s.STEP).isoformat(),100,max(100,c)+.5,
+                     min(100,c)-.5,c,250 if i==3 else 100])
     return data
 
 class Checks(unittest.TestCase):
@@ -27,8 +32,33 @@ class Checks(unittest.TestCase):
 
     def test_low_volume(self):
         data=fixture()
-        data[-1][-1]=199
+        data[-1][-1]=200
         self.assertIsNone(s.signal(*s.candles(data,end),.05,1))
+
+    def test_sideways_and_direction(self):
+        for d in (1,-1):
+            bars,day=s.candles(fixture(d),end)
+            strength,bias=s.directional_strength(bars[:150])
+            self.assertAlmostEqual(strength,100)
+            self.assertGreater(bias*d,0)
+            flat=[(b[0],100,101,99,100,100) for b in bars[:-4]]
+            self.assertIsNone(s.signal(flat+day,day,.05,0))
+            with patch('scanner.directional_strength',return_value=(25,d)):
+                self.assertIsNone(s.signal(bars,day,.05,0))
+            with patch('scanner.directional_strength',return_value=(40,-d)):
+                self.assertIsNone(s.signal(bars,day,.05,0))
+            self.assertIsNone(s.signal(bars[-149:],day,.05,0))
+
+    def test_vwap_already_above(self):
+        data=fixture()
+        data[-4][4]=100.1
+        bars,day=s.candles(data,end)
+        self.assertFalse(s.recent_cross(day,1))
+        self.assertIsNone(s.signal(bars,day,.05,0))
+
+    def test_choppy_move(self):
+        day=[(None,0,0,0,x,0) for x in (100,102,99,103)]
+        self.assertFalse(s.one_way(day,1))
 
     def test_expiry(self):
         rows=[dict(name='X',exch_seg='NFO',instrumenttype='FUTSTK',expiry=x,token=i,tick_size='5')
