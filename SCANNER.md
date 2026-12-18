@@ -4,7 +4,7 @@
 
 ## TradingView Pine v6 · selection release 1.1.0
 
-1. Open [TradingView Pine](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.1.0&tab=pine) and choose **Copy Pine Script** or [open the source](QuantFX-Pro.pine). Paste it into a new indicator in TradingView Pine Editor. Save, add it to a regular five-minute NSE futures chart and mark it as a favorite.
+1. Open [TradingView Pine](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.1.1&tab=pine) and choose **Copy Pine Script** or [open the source](QuantFX-Pro.pine). Paste it into a new indicator in TradingView Pine Editor. Save, add it to a regular five-minute NSE futures chart and mark it as a favorite.
 2. In [Pine Screener](https://www.tradingview.com/pine-screener/), use one near-month stock future per underlying. Select QuantFX-Pro and **5m** with regular candles. Check that OI is available. The scanner excludes unavailable OI and evaluates only completed bars. Confirm your scan allowance before running. No scan is started by opening this site.
 3. Keep the **whole watchlist**, including rows where Side equals zero. The site needs unfiltered change data for the peer comparison. Copy or prepare the data as a tab-separated or comma-separated table with the exact header below. This is a manual transfer. Do not paste passwords, tokens or account details.
 
@@ -53,3 +53,9 @@ The dashboard adds sector flow, price charts and the metrics behind each selecti
 ## Verification
 
 Run `python -m unittest test_scanner test_brokers test_review` with synthetic fixtures. This does not validate profitability, credentials, live feeds or fills. Compare timestamps, tick size, expiry, prices and OI with your broker before paper testing. Check the [SmartAPI documentation](https://smartapi.angelone.in/docs/ResponseStructure) if login or data formats change.
+
+## Local scanner 1.1.1
+
+If the live Nifty five-minute series fails validation, the scanner requests one-minute candles once and requires every minute from 09:15 IST through the last completed bar. Authentication and rate-limit errors such as HTTP 401, 403 and 429 stop the current attempt. Two empty responses lead to historical review. With incomplete Nifty data, available futures can still populate Sector Flow. Selections and OI ranking stay paused until the benchmark is complete. The next scan runs at the next five-minute boundary.
+
+For an update, stop the local server, extract the latest main ZIP into a new folder, run `python scanner.py` there and reconnect. Report only the displayed error code. Never share broker credentials.
