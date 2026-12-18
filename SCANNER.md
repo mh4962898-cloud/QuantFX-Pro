@@ -10,7 +10,7 @@
 4. Enter your public IPv4, SmartAPI key, client ID, PIN and current TOTP only in the local terminal. Never put secrets in chat, GitHub, screenshots, or a public demo. The script sends login information and device/network headers to Angel One over HTTPS. It keeps the session in process memory. Do not use a shared PC or expose the local port.
 5. The dashboard opens at [127.0.0.1](http://127.0.0.1:8765/). Keep the terminal running. Ctrl+C stops scanning locally. Revoke the broker session separately if needed. Restart to sign in again.
 
-The public Market chart uses the TradingView Advanced Chart widget for NSE cash stocks or indices. Exchange availability and delays vary. Use Open TradingView if the embedded chart is unavailable. The local dashboard opens public charts in a separate tab. Live futures screening requires an authenticated local broker session. There is no order submission, notification service or hosted credential form.
+Market chart opens Google Finance for the intraday view or TradingView for interval charts in a new tab. Choose an NSE stock or index. Check timestamps and symbol availability. TradingView can show delayed data and its public embed did not support the NSE symbols tested. Live futures screening requires an authenticated local broker session. There is no order submission, notification service or hosted credential form.
 
 ## Browser replay without Angel One
 
