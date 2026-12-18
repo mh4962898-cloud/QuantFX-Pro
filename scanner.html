@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuantFX Pro · Futures watchlist</title>
+<style>
+*{box-sizing:border-box}body{background:#091317;color:#eff6f5;font:15px/1.5 system-ui;margin:0}main{width:min(1100px,92%);margin:32px auto}
+header,.flex{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{padding-bottom:20px;border-bottom:1px solid #284044}b{font-size:20px}i{color:#62e0c2;font-style:normal}
+small,footer,p{color:#a3b9bb}small{display:block;font-size:12px}h1{font-size:clamp(30px,5vw,48px);line-height:1.14;letter-spacing:-.04em;margin:32px 0 10px}
+a{color:#76e8ca}aside{padding:15px 18px;background:#28261c;color:#ffd589;border:1px solid #5d5030;border-radius:12px;margin:22px 0}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:14px;margin:20px 0}
+article,details{background:#101f24;border:1px solid #254047;border-radius:16px;padding:20px}
+strong{font-size:19px}span{background:#123831;color:#78eaca;border-radius:7px;padding:5px 10px;font-size:12px;font-weight:700}
+.short{color:#ff9993;background:#3a2428}#mode{color:#ffd589;background:#312c1e}
+section{display:grid;grid-template-columns:repeat(3,1fr);font-variant-numeric:tabular-nums;gap:10px;padding:16px 0;border-top:1px solid #294046;margin-top:16px}
+section+section{margin:0;padding-bottom:0}summary{cursor:pointer}footer{margin:22px 0;font-size:13px}p{margin:6px 0 15px}#status{font-weight:600}
+</style>
+<main>
+<header><b><i>◩</i> QuantFX Pro</b><span id="mode">DEMO · OFFLINE</span></header>
+<h1>Futures watchlist</h1>
+<p>NSE stock futures &nbsp; / &nbsp; 5 min &nbsp; / &nbsp; Top 3 by relative volume</p>
+<aside id="notice">नमुना डेटा · हे लाइव्ह सिग्नल नाहीत. &nbsp; <a href="https://github.com/mh4962898-cloud/QuantFX-Pro/blob/main/SCANNER.md">Angel One setup ↗</a></aside>
+<div class="flex"><div id="status"></div><small id="coverage"></small></div>
+<div id="cards"></div>
+<details><summary>How stocks qualify</summary>
+<p>A completed candle must close beyond the 09:15–09:30 range, cross the boundary from inside or the opposite side, agree with VWAP and candle direction, and have at least twice the previous 20 bars’ average volume. Nifty and the mean move of at least two industry peers must agree. Futures OI must rise.</p>
+<p>Entry is a hypothetical trigger one tick beyond the breakout candle, with a stop one tick beyond the opposite end and a 3R target. No retest or fill tracking. Skip triggers already crossed. Levels expire at the next five-minute boundary. Exit plan by 15:00 IST.</p></details>
+<footer>Research only · No orders · Futures levels, not option premiums. Scanning takes time and may miss moves. Costs and slippage excluded.</footer>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+function add(parent,tag,txt,cls=''){
+ const x=document.createElement(tag);x.textContent=txt;x.className=cls;parent.append(x);return x;
+}
+function show(s){
+ const stale=s.expires && Date.now()>=s.expires;
+ el('status').textContent=stale?'Expired · waiting for fresh data':s.status;
+ el('coverage').textContent=s.total?[s.asof+' IST',s.checked+'/'+s.total+' checked',s.errors+' errors',s.mapped==null?'':s.mapped+' sector tags'].filter(Boolean).join(' · '):'';
+ const list=el('cards');list.replaceChildren();
+ if(stale)return;
+ for(const r of s.rows){
+  const card=add(list,'article',''),head=add(card,'div','','flex');
+  add(head,'strong',r.name);add(head,'span',r.side,r.side==='SHORT'?'short':'');
+  add(card,'small',r.sector+' · '+r.expiry);
+  for(const group of [[['Entry',r.entry],['Stop',r.stop],['Target',r.target]],[['Rel volume',r.rv+'×'],['OI · 5 min','+'+r.oi+'%'],['VWAP',r.vwap]]]){
+   const row=add(card,'section','');
+   for(const [k,v] of group){const col=add(row,'div','');add(col,'small',k);add(col,'div',v)}
+  }
+ }
+}
+if(location.origin==='http://127.0.0.1:8765'){
+ el('mode').textContent='ANGEL ONE · LOCAL';
+ el('notice').textContent='Completed candles only · 09:35–15:00 IST · Read only';
+ let last;
+ async function poll(){
+  try{
+   const res=await fetch('/snapshot',{cache:'no-store',signal:AbortSignal.timeout(3500)});
+   if(!res.ok)throw Error();
+   last=await res.json();show(last);
+  }catch{last=null;show({status:'Disconnected · check local server',rows:[]})}
+  setTimeout(poll,4000);
+ }
+ setInterval(()=>{if(last?.expires<=Date.now())show(last)},500);poll();
+}else{
+ show({status:'Example · fictional contracts',rows:[
+ {name:'DEMO A',sector:'Banking',expiry:'Sample',side:'LONG',rv:3.4,oi:1.2,vwap:496,entry:501,stop:498,target:510},
+ {name:'DEMO B',sector:'Technology',expiry:'Sample',side:'SHORT',rv:2.8,oi:0.8,vwap:812,entry:805,stop:810,target:790},
+ {name:'DEMO C',sector:'Metals',expiry:'Sample',side:'LONG',rv:2.1,oi:0.4,vwap:216,entry:220,stop:218,target:226}]});
+}
+</script></html>
