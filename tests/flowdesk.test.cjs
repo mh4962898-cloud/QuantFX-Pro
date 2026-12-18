@@ -43,15 +43,16 @@ test('public startup, symbol switch, demo, workspace and empty local startup',()
    children:[],value:'',parentElement:{},textContent:'',classList:{toggle(){}},style:{},
    append(x){this.children.push(x)},querySelector:()=>element(),close(){}}}
   const getElementById=id=>nodes[id]??=element()
-  const c={document:{createElement:element,getElementById,querySelectorAll:()=>[]},
+  const c={URLSearchParams,document:{createElement:element,getElementById,querySelectorAll:()=>[]},
    location:{origin},window:{},setInterval(){},setTimeout(){},Option:function(){},
    cancelAnimationFrame(){},matchMedia:()=>({matches:true}),devicePixelRatio:1,performance,
    localStorage:{getItem(){return null},setItem(){}}}
   vm.runInNewContext(code,c)
   if(origin.includes('127.0.0.1'))continue
-  assert.match(nodes.frame.children[0].src,/NIFTY/)
+  assert.match(nodes.gf.href,/NIFTY/)
   c.publicChart('SBIN')
-  assert.match(nodes.frame.children.at(-1).src,/SBIN/)
+  assert.match(nodes.direct.href,/SBIN/)
+  assert.match(nodes.gf.href,/SBIN%3ANSE/)
   nodes.example.onclick()
   for(const i of [0,1,2,3,4,5])vm.runInNewContext('page='+i+';render()',c)
  }
