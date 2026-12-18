@@ -1,6 +1,12 @@
 # QuantFX Pro
 
-An early-stage, browser-based open-source Forex backtesting prototype. No brokerage connection or live trading.
+Open-source research tools for Forex backtesting and Indian stock futures screening. No order placement.
+
+## NSE futures scanner
+
+[Angel One setup and methodology](SCANNER.md) · [Example dashboard](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html)
+
+Run the local Python scanner for a read-only watchlist of up to three near-month stock futures. The public preview uses fictional data. Broker connectivity and trading performance have not been verified.
 
 ## Getting started
 
