@@ -29,4 +29,16 @@ Contributions and reproducible bug reports are welcome. For educational research
 - [Historical validation report](VALIDATION-M5.md)
 - [Third-party XAUUSD M5 sample](https://github.com/getdata-finance/xauusd-5m-ohlcv-metals-historical-data/blob/main/XAUUSD_5m.csv) (publisher's historical data; not independently reconciled to broker prices).
 
-The M5 lab uses EMA, ADX and ATR with chronological walk-forward windows, a separate final 20% holdout, estimated trading costs and trade CSV export. In the reported sample it did **not** meet the minimum trade count or win-rate research targets. The original index.html is retained. The eight engine checks used synthetic test fixtures only; browser deployment and live trading have not been independently validated. No claim of future profitability.
+The M5 lab uses EMA, ADX and ATR with chronological walk-forward windows, a separate final 20% holdout, estimated trading costs and trade CSV export. In the reported sample it did **not** meet the minimum trade count or win-rate research targets. The original index.html is retained. Browser deployment and live trading have not been independently validated. No claim of future profitability.
+
+## Test the M5 engine
+
+From the repository root, run the following command with Node.js 22 or later. No package installation or market data download is required.
+
+```sh
+node --test tests/m5-engine.test.cjs
+```
+
+The ten checks use synthetic bars to exercise CSV validation, indicator timing, order execution, costs, statistics and the holdout split. For example, when a price gap crosses a stop, the tests check that both long and short positions exit at the opening price. These checks do not measure trading performance or cover the separate `index.html` prototype.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports and pull requests.
