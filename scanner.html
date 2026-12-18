@@ -99,12 +99,22 @@ dialog{max-height:88vh}.actions{background:#ffffff04}.actions button{border-radi
 a{color:#77e9c5}nav{max-width:100%}nav button{flex-shrink:0}
 #source{white-space:normal}.pick{overflow-wrap:anywhere}
 @media(max-width:760px){.ranked{order:-1}#connect{font-size:12px;padding:8px}nav{border-radius:12px}}
+header{display:grid;grid-template-columns:1fr auto;gap:10px}nav{grid-column:1/-1;grid-row:2;order:initial;max-width:100%;width:100%;scrollbar-width:thin}nav button{flex:1 0 auto}
+.hero{margin:0 0 16px;padding:clamp(18px,3vw,36px);background:radial-gradient(ellipse at 95% 0,#18555380,transparent 65%),linear-gradient(125deg,#102730,#0a151e)}
+.hero h2{font-size:clamp(28px,4vw,48px);margin:9px 0}.hero p{margin:0 0 20px}.hero button{padding:12px 18px}
+.picklist{min-width:0;position:relative}.picklist:has(.up){border-top:2px solid #38ce9e}.picklist:has(.down){border-top:2px solid #ef6686}
+.empty{color:var(--muted);padding:36px 14px;text-align:center}
+.scanrow{display:block;width:100%;text-align:left;border-radius:0;padding:16px 18px;border-top:1px solid var(--line)}
+.scanrow b,.scanrow strong{font-size:18px}.scanrow small{display:block;margin:6px 0;overflow-wrap:anywhere}.values{color:#bacfda;font-size:13px;flex-wrap:wrap}
+.pine{min-width:0}.pine h2{font-size:22px;margin-top:8px}.pine code{word-break:break-all;color:#7feac8}.pine a{display:inline-block;padding-left:0}
+#rankError{color:#ff98a9}.tags{margin-top:12px}#view .tags{margin-top:0}
+@media(max-width:760px){header{grid-template-columns:minmax(0,1fr) auto}.hero button{padding:10px 12px}.hero p{font-size:14px}.statsgrid{gap:10px}.empty{padding:19px}.brand{font-size:18px}.tools{margin-bottom:10px}.tools h1{width:100%}nav{min-width:0}.pine a{font-size:13px}}
 </style>
 <header><div class="brand"><span class="logo"><i></i><i></i><i></i></span>QuantFX-Pro</div>
 <nav id="nav"></nav><button id="connect" class="primary push">Broker login</button></header>
 <main>
 <div class="tools"><h1 id="heading">Market board</h1><span class="demo" id="source"></span><span id="market" class="muted">NSE · 5 min</span>
-<label class="push muted">TP / risk <select id="rr"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></label>
+<label class="push muted">Drawing R multiple <select id="rr"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></label>
 </div>
 <div id="notice" role="status"></div><section id="view"></section>
 <details class="card pad" style="margin-top:16px"><summary>Stock selection · नियम</summary>
@@ -125,6 +135,93 @@ a{color:#77e9c5}nav{max-width:100%}nav button{flex-shrink:0}
 <button class="primary" id="import">Scan CSV</button> <button id="example" class="outline">Demo layout</button>
 <p id="error" role="alert"></p></div></dialog>
 <div id="hover" hidden></div>
+<script type="text/plain" id="pineSource">//@version=6
+// QuantFX-Pro 1.0.0 | MIT | NSE stock futures, regular 5-minute bars.
+// Use one near-month future per underlying. Keep Side=0 rows for peer checks.
+indicator("QuantFX-Pro | Stock Selection", shorttitle="QFX Select", overlay=false, precision=6, calc_bars_count=500, max_bars_back=200)
+const string TZ = "Asia/Kolkata"
+opening() =>
+    hour(time, TZ) == 9 and minute(time, TZ) == 15
+
+sessionMove() =>
+    float first = ta.valuewhen(opening(), open, 0)
+    int firstTime = ta.valuewhen(opening(), time, 0)
+    first > 0 and dayofmonth(firstTime, TZ) == dayofmonth(time, TZ) ? 100 * (close / first - 1) : na
+
+// Match the local scanner's rolling 150-bar Wilder calculation.
+strength() =>
+    float pos = 0.0
+    float neg = 0.0
+    float total = 0.0
+    float adx = na
+    if not na(high[149])
+        for i = 1 to 149
+            int k = 149 - i
+            float up = high[k] - high[k+1]
+            float down = low[k+1] - low[k]
+            if i > 14
+                pos -= pos / 14
+                neg -= neg / 14
+            pos += up > math.max(down, 0) ? up : 0
+            neg += down > math.max(up, 0) ? down : 0
+            if i >= 14
+                float dx = pos + neg > 0 ? 100 * math.abs(pos - neg) / (pos + neg) : 0
+                if i < 28
+                    total += dx
+                    adx := total / 14
+                else
+                    adx += (dx - adx) / 14
+    [adx, pos - neg]
+
+[nifty, nTime] = request.security("NSE:NIFTY", "5", [sessionMove(), time], gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[oi, oiTime] = request.security(ticker.standard(syminfo.tickerid) + "_OI", "5", [close, time], gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+float oiPct = oiTime == time and oiTime[1] == time[1] and oi[1] > 0 and oi > 0 ? 100 * (oi / oi[1] - 1) : na
+float move = sessionMove()
+float priorVol = ta.sma(volume[1], 20)
+float rvol = priorVol > 0 ? volume / priorVol : na
+[adx14, bias] = strength()
+int elapsed = hour(time, TZ) * 60 + minute(time, TZ) - 555
+int count = ta.barssince(opening())
+bool complete = timeframe.isminutes and timeframe.multiplier == 5 and syminfo.prefix == "NSE" and syminfo.type == "futures" and elapsed >= 15 and elapsed < 340 and count * 5 == elapsed
+var float top = na
+var float bottom = na
+var float pv = 0.0
+var float vol = 0.0
+if opening()
+    top := high
+    bottom := low
+    pv := 0
+    vol := 0
+else if elapsed >= 0 and elapsed < 15
+    top := math.max(top, high)
+    bottom := math.min(bottom, low)
+pv += hlc3 * volume
+vol += volume
+float offsetVW = vol > 0 ? close - pv / vol : na
+int d = move > 0 ? 1 : move < 0 ? -1 : 0
+bool crossed = d * offsetVW > 0 and (d * offsetVW[1] <= 0 or d * offsetVW[2] <= 0 or d * offsetVW[3] <= 0)
+bool breakout = d == 1 ? close > top and close[1] <= top : close < bottom and close[1] >= bottom
+float stepMove = ta.change(close)
+float path = math.abs(stepMove) + math.abs(stepMove[1]) + math.abs(stepMove[2])
+bool momentum = d * stepMove > 0 and (d * stepMove[1] > 0 or d * stepMove[2] > 0) and d * (close - close[3]) >= 0.60 * path
+bool ready = complete and nTime == time and not na(nifty) and not na(move) and not na(oiPct) and not na(adx14) and not na(rvol)
+bool passAll = ready and d != 0 and d * (move - nifty) > 0 and d * (close - open) > 0 and breakout and crossed and momentum and adx14 > 25 and bias * d > 0 and oiPct > 0 and rvol > 2
+int side = passAll ? d : 0
+int dateKey = year(time_close, TZ) * 10000 + month(time_close, TZ) * 100 + dayofmonth(time_close, TZ)
+int clockKey = hour(time_close, TZ) * 100 + minute(time_close, TZ)
+// During an unfinished bar only the prior closed bar is eligible.
+int j = barstate.isconfirmed ? 0 : 1
+plot(side[j], "Side", color=side[j] > 0 ? color.teal : color.red, style=plot.style_columns)
+plot(rvol[j], "RVOL", display=display.data_window)
+plot(complete[j] ? move[j] : na, "MovePct", display=display.data_window)
+plot(oiPct[j], "OIPct", display=display.data_window)
+plot(adx14[j], "ADX", display=display.data_window)
+plot(dateKey[j], "DateIST", display=display.data_window)
+plot(clockKey[j], "CloseIST", display=display.data_window)
+plot(ready[j] ? 1 : 0, "Ready", display=display.data_window)
+alertcondition(barstate.isconfirmed and side == 1, "Long candidate", "{{ticker}} long candidate. Check industry peers.")
+alertcondition(barstate.isconfirmed and side == -1, "Short candidate", "{{ticker}} short candidate. Check industry peers.")
+</script>
 <script>
 const $=id=>document.getElementById(id)
 const fmt=n=>n==null?'—':n.toFixed(2)
@@ -133,8 +230,8 @@ const tone=n=>n>=0?'up':'down'
 const escapeText=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const time=t=>new Date((t+19800)*1000).toISOString().slice(11,16)
 const local=location.origin==='http://127.0.0.1:8765'
-let page=local?5:7,selected=[0,3],connected=local
-const tabs=['Workspace','Liquidity','Market X-Ray','Journal','Backtest','Sector Flow','Saved charts','Market chart']
+let page=8,selected=[0,3],connected=local
+const tabs=['Workspace','Liquidity','Market X-Ray','Journal','Backtest','Sector Flow','Saved charts','Market chart','Stock selection','TradingView Pine']
 let data={rows:[],market:[],label:local?'Connecting…':'No scan loaded'}
 function demo(){
  const names=['SBIN','AXISBANK','TITAN','INFY','WIPRO','HCLTECH']
@@ -691,11 +788,13 @@ function render(){
  $('source').textContent=data.label
  $('heading').textContent=tabs[page];$('market').textContent='NSE · 5 min'
  $('hover').hidden=true
- $('nav').innerHTML=[7,5,0,1,2,4,6,3].map(i=>'<button class="'+(page===i?'active':'')+'">'+tabs[i]+'</button>').join('')
- Array.from($('nav').children).forEach((b,i)=>b.onclick=()=>{page=[7,5,0,1,2,4,6,3][i];render()})
+ $('nav').innerHTML=[8,9,7,5,0,1,2,4,6,3].map(i=>'<button class="'+(page===i?'active':'')+'">'+tabs[i]+'</button>').join('')
+ Array.from($('nav').children).forEach((b,i)=>b.onclick=()=>{page=[8,9,7,5,0,1,2,4,6,3][i];render()})
  const v=$('view')
  $('rr').parentElement.hidden=![0,4].includes(page)
  cancelAnimationFrame(animation)
+ if(page===8){selections();return}
+ if(page===9){pinePanel();return}
  if(page===7){marketChart();return}
  if([0,1,2,5].includes(page)&&!data.market.length){
   v.innerHTML='<section class="card pad"><h2></h2><p></p><button class="primary" id="load">Data sources</button></section>'
@@ -738,6 +837,8 @@ function render(){
 }
 let symbol='NIFTY',tf='5'
 const query=new URLSearchParams(location.search)
+if(query.has('symbol')||query.get('tab')==='chart')page=7
+if(query.get('tab')==='pine')page=9
 if(/^[A-Z0-9&_.-]{1,32}$/.test(query.get('symbol')||''))symbol=query.get('symbol')
 if(['1','5','15','60','D'].includes(query.get('interval')))tf=query.get('interval')
 const valid=x=>/^[A-Z0-9&_.-]{1,32}$/.test(x)
@@ -854,6 +955,51 @@ function selectCSV(raw,cut){
  rows.sort((a,b)=>b.ratio-a.ratio)
  return {label:'CSV · '+cut.replace('T',' ')+' IST · '+stocks.length+' supplied · '+excluded+' insufficient history/OI',rows:[1,-1].flatMap(d=>rows.filter(r=>r.change*d>0).slice(0,3)),market:stocks.map(x=>[x.name,x.change]),sectors:stocks.map(x=>[x.name,x.sector])}
 }
+function rankSnapshot(raw,industryMap){
+ const lines=raw.trim().split(/\r?\n/).filter(x=>x.trim())
+ if(lines.length<2)throw Error('Include a header and the unfiltered watchlist.')
+ const sep=lines[0].includes('\t')?'\t':','
+ const fields=line=>line.split(sep).map(v=>v.trim().replace(/^"|"$/g,'').trim())
+ const head=fields(lines.shift()).map(x=>x.toLowerCase())
+ const required='symbol side rvol movepct oipct adx dateist closeist ready'.split(' ')
+ if(required.some(x=>!head.includes(x))||new Set(head).size!==head.length)throw Error('Required columns: '+required.join(', '))
+ const seen=new Set(),groups=new Map(),rows=[]
+ let stamp='',missing=0,unmapped=0,approx=0
+ for(const line of lines){
+  const values=fields(line)
+  if(values.length!==head.length)throw Error('Check column count. Use plain numbers without thousands separators.')
+  const get=k=>values[head.indexOf(k)]||''
+  const num=k=>/^[-+]?\d+(\.\d+)?$/.test(get(k))?Number(get(k)):NaN
+  const name=get('symbol').toUpperCase().replace(/^NSE:/,'').replace(/1!$/,'')
+  if(!valid(name)||seen.has(name))throw Error('Invalid or duplicate symbol. Use one root symbol per stock.')
+  seen.add(name)
+  const date=num('dateist'),hhmm=num('closeist'),key=String(date)
+  const dateText=key.slice(0,4)+'-'+key.slice(4,6)+'-'+key.slice(6)
+  const parsed=Date.parse(dateText+'T00:00:00Z')
+  if(!/^20\d{6}$/.test(key)||!Number.isFinite(parsed)||new Date(parsed).toISOString().slice(0,10)!==dateText||!Number.isInteger(hhmm)||hhmm<935||hhmm>1455||hhmm%100>=60||hhmm%5)throw Error('Expected one closed 5m bar from 09:35 to 14:55 IST.')
+  const when=dateText+' '+String(Math.floor(hhmm/100)).padStart(2,'0')+':'+String(hhmm%100).padStart(2,'0')
+  if(stamp&&stamp!==when)throw Error('Mixed timestamps. Use one 5-minute close for every symbol.')
+  stamp=when
+  const side=num('side'),ready=num('ready'),change=num('movepct'),oi=num('oipct'),ratio=num('rvol'),adx=num('adx')
+  if(![-1,0,1].includes(side)||![0,1].includes(ready))throw Error('Side must be -1, 0 or 1. Ready must be 0 or 1.')
+  const industry=get('industry')
+  const sector=industry?'Industry · '+industry:'Group · '+(industryMap.get(name)||'')
+  if(!industry&&!industryMap.has(name)){unmapped++;continue}
+  if(!Number.isFinite(change)){missing++;continue}
+  if(!industry)approx++
+  if(!groups.has(sector))groups.set(sector,[])
+  const row={name,symbol:name,change,sector,oi,ratio,adx,side}
+  groups.get(sector).push(row)
+  if(!ready||![ratio,oi,adx].every(Number.isFinite)){missing++;continue}
+  if(side*change>0&&ratio>2&&oi>0&&adx>25&&adx<=100)rows.push(row)
+ }
+ const qualified=rows.filter(r=>{
+  const others=groups.get(r.sector).filter(x=>x!==r)
+  return others.length>=2&&r.side*avg(others.map(x=>x.change))>0
+ }).sort((a,b)=>b.ratio-a.ratio||a.name.localeCompare(b.name))
+ return {label:'Pine · '+stamp+' IST · imported',count:seen.size,missing,unmapped,approx,
+  rows:[1,-1].flatMap(d=>qualified.filter(r=>r.side===d).slice(0,3))}
+}
 const defaultSectors=new Map(sectorMap)
 function install(s){
  sectorMap.clear()
@@ -861,7 +1007,76 @@ function install(s){
  data={...s,market:s.market||[],rows:s.rows.map(r=>({...r,symbol:r.name,ltp:r.bars.at(-1).c,buildup:r.change>0?'Long buildup':'Short buildup'}))}
  selected=[0,3];filters.source=null
  $('notice').textContent=''
- if([0,1,2,5].includes(page))render()
+ if([0,1,2,5].includes(page)||page===8&&!snapshot)render()
+}
+let snapshot=null
+function rankedView(model){
+ const cols=[1,-1].map(d=>{
+  const rows=model.rows.filter(r=>r.change*d>0)
+  const tone=d===1?'up':'down'
+  return '<article class="card picklist"><div class="split head"><h2 class="'+tone+'">'+(d===1?'↗ Long':'↘ Short')+'</h2><small>'+rows.length+' / 3</small></div>'+
+  (rows.length?rows.map((r,i)=>'<button class="scanrow" data-chart="'+escapeText(r.symbol)+'"><span class="split"><b>'+String(i+1).padStart(2,'0')+'　'+escapeText(r.symbol)+'</b><strong class="'+tone+'">'+signed(r.change)+'</strong></span><small>'+escapeText(r.sector||sectorMap.get(r.symbol)||'Sample')+'</small><span class="split values"><span>RVOL '+fmt(r.ratio)+'×</span><span>OI '+signed(r.oi)+'</span><span>ADX '+fmt(r.adx)+'</span></span></button>').join(''):
+  '<div class="empty">'+(model.count||model.market?.length?'No confirmed '+(d===1?'long':'short')+' setups':'Waiting for a scan')+'</div>')+'</article>'
+ }).join('')
+ return '<section class="statsgrid">'+cols+'</section>'
+}
+function wireCharts(){
+ document.querySelectorAll('[data-chart]').forEach(btn=>btn.onclick=()=>publicChart(btn.dataset.chart))
+}
+function selections(){
+ const model=snapshot||data, has=!!(snapshot||data.market.length)
+ $('source').textContent=model.label
+ $('view').innerHTML=`
+ <section class="card launch hero"><div class="kicker">QuantFX-Pro &nbsp; / &nbsp; FlowDesk 1.0.0</div>
+ <h2>Futures watchlist</h2>
+ <p>${has?'Ranked by relative volume · change since open · select a stock for charts':'५ मिनिटांच्या पूर्ण कँडल्सवर निवड · प्रत्येक बाजूला जास्तीत जास्त ३ स्टॉक्स'}</p>
+ <div class="row"><button class="primary" id="pineGo">TradingView Pine</button><button class="outline" id="sourcesGo">${local?'Broker login':'Broker login / CSV'}</button><button class="outline" id="chartsGo">Market chart ↗</button></div></section>
+ ${snapshot?'<p id="coverage"></p><button id="clearSnapshot" class="outline">Clear imported scan</button>':''}
+ ${rankedView(model)}
+ <div class="tags"><span>RVOL &gt; 2×</span><span>Rising OI</span><span>VWAP cross</span><span>ADX &gt; 25</span><span>Nifty strength</span><span>Peer direction</span><span>15m range</span></div>
+ <p class="muted">${!has?'No stock data loaded. Connect a local broker or import a snapshot. ':''}Selection only · no orders. Public charts open separately.</p>`
+ if(snapshot){
+  $('coverage').textContent=snapshot.count+' supplied · '+snapshot.missing+' incomplete · '+snapshot.unmapped+' unmapped · '+snapshot.approx+' using approximate sector groups. Imported snapshot only.'
+  $('clearSnapshot').onclick=()=>{snapshot=null;render()}
+ }
+ $('pineGo').onclick=()=>{page=9;render()}
+ $('chartsGo').onclick=()=>{page=7;render()}
+ $('sourcesGo').onclick=()=>$('modal').showModal()
+ wireCharts()
+}
+function pinePanel(){
+ $('source').textContent='Pine Script v6 · manual transfer'
+ $('view').innerHTML=`
+ <div class="statsgrid"><section class="card pad pine">
+ <span class="kicker">01 &nbsp; / &nbsp; TradingView</span><h2>Set up Pine Screener</h2>
+ <p>Script कॉपी करून TradingView च्या Pine Editor मध्ये सेव्ह कर. Favorites मध्ये ठेव आणि Pine Screener मध्ये 5m निवड.</p>
+ <div class="row"><button id="copyScript" class="primary">Copy Pine Script</button><button id="getScript" class="outline">Download .pine</button></div>
+ <p id="copyStatus" role="status"></p>
+ <details id="codeBox"><summary>View source</summary><textarea id="codeText" readonly rows="10" aria-label="Pine source"></textarea></details>
+ <p><a href="https://www.tradingview.com/chart/" target="_blank" rel="noopener">Chart / Pine Editor ↗</a> <a href="https://www.tradingview.com/pine-screener/" target="_blank" rel="noopener">Pine Screener ↗</a></p>
+ <p class="muted">Use one near-month NSE future per stock. Keep all rows, including Side 0, for the peer check. Scans use your TradingView allowance. This site cannot read your TradingView session.</p></section>
+ <section class="card pad pine"><span class="kicker">02 &nbsp; / &nbsp; QuantFX-Pro</span><h2>Rank the snapshot</h2>
+ <p>Paste comma or tab separated rows with this header. Use underlying stock symbols or NSE:SYMBOL1!. Enter plain numbers. The date is YYYYMMDD and the close is HHMM, in IST.</p>
+ <code>Symbol,Side,RVOL,MovePct,OIPct,ADX,DateIST,CloseIST,Ready,Industry</code>
+ <textarea rows="6" id="pineRows" placeholder="Paste the full watchlist including header" aria-label="Pine results"></textarea>
+ <p class="muted">Industry is optional. Without it, the dashboard uses approximate sector groups. Unknown symbols are excluded. Use the same industry source for every row.</p>
+ <button class="primary" id="rankNow">Rank long &amp; short</button><p id="rankError" role="alert"></p></section></div>`
+ const source=$('pineSource').textContent.trim()+'\n'
+ $('codeText').value=source
+ $('copyScript').onclick=async()=>{
+  try{await navigator.clipboard.writeText(source);$('copyStatus').textContent='Copied · paste into Pine Editor'}
+  catch{$('codeBox').open=true;$('codeText').select();$('copyStatus').textContent='Select and copy the script below.'}
+ }
+ $('getScript').onclick=()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([source],{type:'text/plain'}))
+  a.download='QuantFX-Pro.pine';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+ }
+ $('rankNow').onclick=()=>{
+  try{const result=rankSnapshot($('pineRows').value,defaultSectors)
+   if(!result.count||result.unmapped+result.missing===result.count)throw Error('No usable data. Check industry tags, timestamps, OI and history.')
+   snapshot=result;page=8;$('notice').textContent='';render()
+  }catch(e){$('rankError').textContent=e.message}
+ }
 }
 let brokerName='',generation=0
 function chooseBroker(key){
@@ -888,7 +1103,7 @@ async function sessionAction(action,payload){
   $('authStatus').textContent=brokerName?brokerName+' connected':'Local session disconnected'
   $('disconnect').hidden=!brokerName
   $('connect').textContent=brokerName||'Broker login'
-  page=5;install({rows:[],label:brokerName?'Preparing scan…':'Select broker'})
+  snapshot=null;page=8;install({rows:[],label:brokerName?'Preparing scan…':'Select broker'})
   if(brokerName)$('modal').close()
  }catch{$('authStatus').textContent='Request failed. Check your local server, API access and credentials.'}
  finally{$('angelLocal').disabled=$('dhanLocal').disabled=$('disconnect').disabled=false}
@@ -904,13 +1119,13 @@ $('close').onclick=()=>$('modal').close()
 $('offline').hidden=local
 $('example').onclick=()=>{
  sectorMap.clear();defaultSectors.forEach((v,k)=>sectorMap.set(k,v))
- data=demo();filters.source=null;selected=[0,3];page=5;$('modal').close();$('notice').textContent='Sample layout only · invented prices and metrics';render()
+ snapshot=null;data=demo();filters.source=null;selected=[0,3];page=5;$('modal').close();$('notice').textContent='Sample layout only · invented prices and metrics';render()
 }
 $('import').onclick=async()=>{
  try{
   const file=$('csv').files[0];if(!file)throw Error('Select a CSV file')
   const result=selectCSV(await file.text(),$('when').value)
-  page=5;install(result);$('modal').close()
+  snapshot=null;page=8;install(result);$('modal').close()
  }catch(e){$('error').textContent=e.message}
 }
 $('rr').value=String(storage('flow-rr',3))
@@ -931,7 +1146,7 @@ async function poll(){
   const key=[brokerName,s.status,s.expires,s.errors].join('/')
   const summary=s.total?' · '+s.asof+' IST · '+s.checked+'/'+s.total+' checked · '+s.errors+' errors':''
   if(key!==last){install({...s,label:s.status+summary});last=key}
-  else if(!data.market.length&&[0,1,2,5].includes(page))$('source').textContent=s.status+summary
+  else if(!data.market.length&&!snapshot&&[0,1,2,5,8].includes(page))$('source').textContent=s.status+summary
  }catch{last='';install({rows:[],label:'No current data · check local connection'})}
  setTimeout(poll,4000)
 }
