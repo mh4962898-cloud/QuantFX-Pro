@@ -1,6 +1,8 @@
-# QuantFX-Pro 1.0.0
+# QuantFX-Pro 1.1.0
 
-**[Stock selection](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.0.0)** · [TradingView Pine](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.0.0&tab=pine) · [Pine source](QuantFX-Pro.pine) · [Setup and rules](SCANNER.md)
+**[Stock selection](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.1.0)** · [TradingView Pine](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.1.0&tab=pine) · [Pine source](QuantFX-Pro.pine) · [Setup and rules](SCANNER.md)
+
+After hours, the local broker scanner loads the last complete 09:15–15:30 IST session for Sector Flow and candlestick review. Historical moves are kept separate from live selections. Download the latest ZIP, restart the local scanner and reconnect to upgrade.
 
 This release ranks up to three long and three short NSE stock futures by relative volume. It has no automated entry, exit, stop-loss or order logic for the watchlist. The drawing tools and separate Forex research pages remain available.
 
@@ -14,7 +16,7 @@ The public site cannot access broker or TradingView sessions. A blank watchlist 
 
 ## Verification
 
-Run `python -m unittest test_scanner test_brokers` and `node --test tests/*.cjs` on synthetic fixtures. The tests also compare the embedded Pine source to the standalone file. They do not run TradingView.
+Run `python -m unittest test_scanner test_brokers test_review` and `node --test tests/*.cjs` on synthetic fixtures. The tests also compare the embedded Pine source to the standalone file. They do not run TradingView.
 
 ## Forex backtester
 

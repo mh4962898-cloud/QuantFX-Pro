@@ -126,7 +126,7 @@ header{display:grid;grid-template-columns:1fr auto;gap:10px}nav{grid-column:1/-1
 <p class="muted">Official broker websites · opens a new tab</p>
 <div class="row"><a class="outline" target="_blank" rel="noopener noreferrer" href="https://www.angelone.in/login/">Angel One ↗</a><a class="outline" target="_blank" rel="noopener noreferrer" href="https://web.dhan.co/">Dhan ↗</a></div>
 <p>ब्रोकर लॉगिन आणि स्कॅनर कनेक्शन वेगळे आहेत.</p>
-<div id="startLocal"><h2>Connect the scanner</h2><p>PC वर QuantFX-Pro डाउनलोड करून <code>python scanner.py</code> चालव. उघडलेल्या स्थानिक पेजवर Broker login निवड. API माहिती फक्त तिथेच भर.</p>
+<div id="startLocal"><h2>Connect the scanner</h2><p>Historical charts साठी अद्ययावत ZIP घ्या. PC वर QuantFX-Pro डाउनलोड करून <code>python scanner.py</code> चालव. उघडलेल्या स्थानिक पेजवर Broker login निवड. API माहिती फक्त तिथेच भर.</p>
 <div class="row"><a class="primary" href="https://github.com/mh4962898-cloud/QuantFX-Pro/archive/refs/heads/main.zip">Download ZIP</a><a class="outline" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Open local scanner ↗</a></div></div>
 <div id="localPanel" hidden><h2>Connect market data</h2><p class="row"><button class="primary" id="angelLocal">Angel One API</button><button class="primary" id="dhanLocal">Dhan API</button><button id="disconnect" class="outline" hidden>Disconnect</button></p><div id="localForm"></div><p role="status" id="authStatus"></p></div>
 <a href="https://github.com/mh4962898-cloud/QuantFX-Pro/blob/main/SCANNER.md" target="_blank" rel="noopener">Setup guide ↗</a>
@@ -290,7 +290,7 @@ function toolbar(i){
  return '<div class="actions" data-i="'+i+'">'+['Pan','Rectangle','Long','Short','−','+','Height −','Height +','Reset','Undo','Expand','Save chart'].map(a=>'<button class="'+(a===mode?'active':'')+'">'+a+'</button>').join('')+'</div>'
 }
 function control(btn){
- const r=data.rows[btn.parentElement.dataset.i],s=viewState(r),a=btn.textContent
+ const r=chartRows()[btn.parentElement.dataset.i],s=viewState(r),a=btn.textContent
  const panel=btn.closest('.card')
  if(a==='Save chart')return saveChart(r,panel.querySelector('.plot'))
  if(a==='Expand'||a==='Collapse'){
@@ -462,7 +462,37 @@ function sectorData(){
  }
  return Array.from(sectors,([name,list])=>({name,list,avg:list.reduce((sum,x)=>sum+x[1],0)/list.length})).sort((a,b)=>b.avg-a.avg)
 }
+let reviewName='NIFTY'
+function chartRows(){return data.historical?data.charts:data.rows}
+function reviewBoard(){
+ const i=Math.max(0,data.charts.findIndex(r=>r.symbol===reviewName))
+ const r=data.charts[i],bars=r.bars
+ const first=bars[0],lastBar=bars.at(-1)
+ const prices=[['Open',first.o],['High',Math.max(...bars.map(b=>b.h))],['Low',Math.min(...bars.map(b=>b.l))],['Close',lastBar.c]]
+ const description=data.sectors.length?'Industry groups from the current mapping.':'Approximate built-in sector groups.'
+ $('view').innerHTML=`<article class="card pad">
+ <div class="row space"><h2>Session review · ${escapeText(data.day)}</h2><button id="toFlow" class="outline">Sector Flow ↗</button></div>
+ <p class="muted">मागील पूर्ण सत्र · आजचे सिग्नल नाहीत. ${description}</p>
+ <div class="row"><label for="pickHistory">5m candles</label><select id="pickHistory" style="max-width:100%" aria-label="Historical symbol"></select>
+ <b class="${tone(r.change)}">${signed(r.change)}</b><small>${r.expiry?'Futures · '+escapeText(r.expiry):'Index'} · ${bars.length} bars</small></div>
+ <div class="tags">${prices.map(([k,n])=>'<span>'+k+' <b>'+fmt(n)+'</b></span>').join('')}</div>
+ ${toolbar(i)}<canvas class="plot" style="height:clamp(285px,44vh,560px)" data-id="${i}"></canvas></article>
+ <div style="margin-top:14px">${breadth()}</div>`
+ const picker=$('pickHistory')
+ for(const name of data.charts.map(x=>x.symbol).sort())picker.append(new Option(name,name))
+ picker.value=r.symbol
+ picker.onchange=()=>{reviewName=picker.value;reviewBoard()}
+ $('toFlow').onclick=()=>{page=5;render()}
+ document.querySelectorAll('.actions button').forEach(btn=>btn.onclick=()=>control(btn))
+ draw()
+}
+function reviewCards(){
+ return data.charts.map((r,i)=>({r,i})).filter(x=>x.r.expiry)
+  .sort((a,b)=>Math.abs(b.r.change)-Math.abs(a.r.change)).slice(0,6)
+  .map(({r,i})=>'<button data-stock="'+escapeText(r.symbol)+'" class="quote '+tone(r.change)+'"><div><b>'+escapeText(r.symbol)+'</b><br><strong>'+signed(r.change)+'</strong></div><canvas class="spark" data-id="'+i+'"></canvas><footer>Historical · 5m chart ↗</footer></button>').join('')
+}
 function openStock(symbol){
+ if(data.historical){reviewName=symbol;page=0;render();return}
  const i=data.rows.findIndex(r=>r.symbol===symbol)
  if(i<0){
   currentSector=sectorMap.get(symbol)||'Unmapped'
@@ -489,12 +519,14 @@ function flow(){
  const pos=stocks.filter(s=>s[1]>0),neg=stocks.filter(s=>s[1]<0).reverse()
  const groups=[pos,neg]
  const mosaic=groups.map((list,i)=>'<div class="mosaic glass '+(i?'down':'up')+'">'+list.slice(0,12).map(([s,v])=>'<button data-stock="'+escapeText(s)+'" title="'+escapeText(s)+'"><b>'+escapeText(s)+'</b><span>'+signed(v)+'</span><i class="meter" style="width:'+100*v/list[0][1]+'%"></i><small>'+escapeText(sectorMap.get(s)||'Unmapped')+'</small></button>').join('')+'</div>').join('')
- const cards=data.rows.map((r,i)=>{
+ const cards=data.historical?reviewCards():data.rows.map((r,i)=>{
   const sign=r.change>0?'Bullish':'Bearish'
   return '<button data-stock="'+escapeText(r.symbol)+'" class="quote '+tone(r.change)+'"><div><div class="split"><b>'+escapeText(r.symbol)+'</b><span class="kicker">'+sign+'</span></div><div class="split"><strong>'+signed(r.change)+'</strong><small>₹'+fmt(r.ltp)+'</small></div></div><canvas class="spark" data-id="'+i+'"></canvas><footer><span>'+r.buildup+'</span><span>OI '+signed(r.oi)+'</span><span>'+fmt(r.ratio)+'× RVOL'+'</span></footer></button>'
  }).join('')
- $('view').innerHTML='<div class="terminal"><div class="glass" id="network"><div class="head split"><h2>Sector flow</h2><button id="pause" class="outline">Pause</button></div><canvas id="ribbon"></canvas><div class="totals"><b class="up">'+pos.length+' advancing</b><b class="down">'+neg.length+' declining</b></div><div class="riverbox"><canvas id="pulse"></canvas></div><div class="pad muted">Equal-weight sector moves · from open</div></div><div class="shelf">'+mosaic+'</div><div class="ranked">'+(cards||'<p class="pad">No qualifying stock</p>')+'</div></div><div id="quick"></div><article class="card" style="margin-top:14px"><div id="sectorlist"></div><div id="sectionInfo"></div></article><p class="muted">Animation illustrates price changes at the last snapshot. Tiles show market context only. Ranked cards use the scanner. Select a ranked setup for the chart or a tile for the sector.</p>'
+ $('view').innerHTML='<div class="terminal"><div class="glass" id="network"><div class="head split"><h2>Sector flow</h2><button id="pause" class="outline">Pause</button></div><canvas id="ribbon"></canvas><div class="totals"><b class="up">'+pos.length+' advancing</b><b class="down">'+neg.length+' declining</b></div><div class="riverbox"><canvas id="pulse"></canvas></div><div class="pad muted">Equal-weight sector moves · from open</div></div><div class="shelf">'+mosaic+'</div><div class="ranked">'+(cards||'<p class="pad">No qualifying stock</p>')+'</div></div><div id="quick"></div><article class="card" style="margin-top:14px"><div id="sectorlist"></div><div id="sectionInfo"></div></article><p class="muted">'+(data.historical?'Historical moves from open, sorted by absolute change. Tap a stock for its 5m chart. No trade signals.':'Tiles show market context. Select a ranked setup for the chart or a tile for the sector.')+'</p>'
  document.querySelectorAll('[data-stock]').forEach(b=>b.onclick=()=>openStock(b.dataset.stock))
+ if(data.historical)$('quick').innerHTML='<button data-review class="outline">All historical charts ↗</button><small>Historical · '+escapeText(data.day)+(data.sectors.length?'':' · approximate groups')+'</small>'
+ if(data.historical)document.querySelector('[data-review]').onclick=()=>{page=0;render()}
  showSector();draw()
  const {ctx,w,h}=setup($('pulse')),band=setup($('ribbon'))
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -590,7 +622,7 @@ function testPlan(r,[index],reward,manual){
 function archive(){
  const records=storage('quantfx-manual-v1',{})
  for(const reward of [1,2,3,4]){
- for(const r of data.rows){
+ for(const r of data.historical?data.charts.filter(x=>x.symbol===reviewName):data.rows){
   if(!r.bars.length)continue
   const key=chartKey(r)+'/'+reward+'/'+(r.change>0?'long':'short')
   const manual=viewState(r).items.filter(item=>item.kind!=='Rectangle'&&item.rr===reward&&item.a[0]>=-.5&&item.a[0]<r.bars.length-.5)
@@ -774,10 +806,10 @@ function board(){
  draw()
 }
 function draw(){
- for(const c of document.querySelectorAll('.plot'))chart(c,data.rows[c.dataset.id])
+ for(const c of document.querySelectorAll('.plot'))chart(c,chartRows()[c.dataset.id])
  for(const c of document.querySelectorAll('.spark')){
   if(!c.clientWidth)continue
-  const {ctx,w,h}=setup(c),r=data.rows[c.dataset.id],values=r.bars.map(b=>b.c)
+  const {ctx,w,h}=setup(c),r=chartRows()[c.dataset.id],values=r.bars.map(b=>b.c)
   const l=Math.min(...values),range=Math.max(...values)-l
   ctx.beginPath();values.forEach((v,i)=>ctx.lineTo(i*w/Math.max(1,values.length-1),h-4-(v-l)*(h-8)/(range||1)))
   ctx.strokeStyle=r.change>0?'#059965':'#e13952';ctx.lineWidth=1.6;ctx.stroke()
@@ -793,13 +825,21 @@ function render(){
  const v=$('view')
  $('rr').parentElement.hidden=![0,4].includes(page)
  cancelAnimationFrame(animation)
+ if(data.historical&&!(page===8&&snapshot)){
+  if(page===0||page===8||([2,5].includes(page)&&!data.market.length)){
+   $('rr').parentElement.hidden=true
+   $('heading').textContent='Historical · 5m charts'
+   reviewBoard();return
+  }
+  if(page===1){v.textContent='Historical session · live order book unavailable';return}
+ }
  if(page===8){selections();return}
  if(page===9){pinePanel();return}
  if(page===7){marketChart();return}
  if([0,1,2,5].includes(page)&&!data.market.length){
   v.innerHTML='<section class="card pad"><h2></h2><p></p><button class="primary" id="load">Data sources</button></section>'
   v.querySelector('h2').textContent=data.label
-  v.querySelector('p').textContent=local?'Completed 5m bars · 09:35–15:00 IST':'Connect locally or import futures CSV with open interest. Public charts are separate.'
+  v.querySelector('p').textContent=local?'Live scan 09:35–15:00 IST · historical charts outside scan hours':'Connect locally or import futures CSV with open interest. Public charts are separate.'
   $('load').onclick=()=>$('connect').click()
   return
  }
@@ -1003,6 +1043,11 @@ function rankSnapshot(raw,industryMap){
 const defaultSectors=new Map(sectorMap)
 function install(s){
  sectorMap.clear()
+ if(s.historical){
+  if(!data.historical||s.day!==data.day)reviewName='NIFTY'
+  s.charts=s.charts.map(r=>({...r,bars:r.bars.map(([t,o,h,l,c,v])=>({t,o,h,l,c,v}))}))
+  if(!s.sectors.length)for(const [k,v] of defaultSectors)sectorMap.set(k,v)
+ }
  for(const [name,sector] of s.sectors||defaultSectors)sectorMap.set(name,sector)
  data={...s,market:s.market||[],rows:s.rows.map(r=>({...r,symbol:r.name,ltp:r.bars.at(-1).c,buildup:r.change>0?'Long buildup':'Short buildup'}))}
  selected=[0,3];filters.source=null
@@ -1027,14 +1072,14 @@ function selections(){
  const model=snapshot||data, has=!!(snapshot||data.market.length)
  $('source').textContent=model.label
  $('view').innerHTML=`
- <section class="card launch hero"><div class="kicker">QuantFX-Pro &nbsp; / &nbsp; FlowDesk 1.0.0</div>
+ <section class="card launch hero"><div class="kicker">QuantFX-Pro &nbsp; / &nbsp; FlowDesk 1.1.0</div>
  <h2>Futures watchlist</h2>
  <p>${has?'Ranked by relative volume · change since open · select a stock for charts':'५ मिनिटांच्या पूर्ण कँडल्सवर निवड · प्रत्येक बाजूला जास्तीत जास्त ३ स्टॉक्स'}</p>
  <div class="row"><button class="primary" id="pineGo">TradingView Pine</button><button class="outline" id="sourcesGo">${local?'Broker login':'Broker login / CSV'}</button><button class="outline" id="chartsGo">Market chart ↗</button></div></section>
  ${snapshot?'<p id="coverage"></p><button id="clearSnapshot" class="outline">Clear imported scan</button>':''}
  ${rankedView(model)}
  <div class="tags"><span>RVOL &gt; 2×</span><span>Rising OI</span><span>VWAP cross</span><span>ADX &gt; 25</span><span>Nifty strength</span><span>Peer direction</span><span>15m range</span></div>
- <p class="muted">${!has?'No stock data loaded. Connect a local broker or import a snapshot. ':''}Selection only · no orders. Public charts open separately.</p>`
+ <p class="muted">${!has?'Connect the local broker app for live scans or historical charts. You can also import a snapshot. ':''}Selection only · no orders. Public charts open separately.</p>`
  if(snapshot){
   $('coverage').textContent=snapshot.count+' supplied · '+snapshot.missing+' incomplete · '+snapshot.unmapped+' unmapped · '+snapshot.approx+' using approximate sector groups. Imported snapshot only.'
   $('clearSnapshot').onclick=()=>{snapshot=null;render()}
@@ -1098,7 +1143,7 @@ async function sessionAction(action,payload){
  try{
   const response=await fetch('/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store'})
   if(!response.ok)throw Error()
-  generation++;last=''
+  generation++;last='';etag=''
   brokerName=action==='disconnect'?'':payload.broker==='angel'?'Angel One':'Dhan'
   $('authStatus').textContent=brokerName?brokerName+' connected':'Local session disconnected'
   $('disconnect').hidden=!brokerName
@@ -1130,12 +1175,13 @@ $('import').onclick=async()=>{
 }
 $('rr').value=String(storage('flow-rr',3))
 $('rr').onchange=()=>{archive();render()}
-window.onresize=()=>{if(page===0)draw();if([2,5,4].includes(page))render()}
-let last=''
+window.onresize=()=>{if(page===0||data.historical&&[2,8].includes(page))draw();if([2,5,4].includes(page))render()}
+let last='',etag=''
 async function poll(){
  const version=generation
  try{
-  const res=await fetch('/snapshot',{cache:'no-store',signal:AbortSignal.timeout(4000)})
+  const res=await fetch('/snapshot',{cache:'no-store',headers:etag?{'If-None-Match':etag}:{},signal:AbortSignal.timeout(8000)})
+  if(res.status===304){setTimeout(poll,4000);return}
   if(!res.ok)throw Error()
   const s=await res.json()
   if(version!==generation){setTimeout(poll,4000);return}
@@ -1143,11 +1189,12 @@ async function poll(){
   $('disconnect').hidden=!brokerName
   $('connect').textContent=brokerName||'Broker login'
   if(s.expires<=Date.now())throw Error()
-  const key=[brokerName,s.status,s.expires,s.errors].join('/')
-  const summary=s.total?' · '+s.asof+' IST · '+s.checked+'/'+s.total+' checked · '+s.errors+' errors':''
+  const key=[brokerName,s.status,s.expires,s.errors,s.historical?s.revision:''].join('/')
+  const summary=s.total?(s.historical?' · ':' · '+s.asof+' IST · ')+s.checked+'/'+s.total+' checked · '+s.errors+' errors':''
   if(key!==last){install({...s,label:s.status+summary});last=key}
   else if(!data.market.length&&!snapshot&&[0,1,2,5,8].includes(page))$('source').textContent=s.status+summary
- }catch{last='';install({rows:[],label:'No current data · check local connection'})}
+  etag=s.historical?res.headers.get('ETag')||'':''
+ }catch{if(version===generation){last='';etag='';install({rows:[],label:'No current data · check local connection'})}}
  setTimeout(poll,4000)
 }
 render()
