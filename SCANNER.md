@@ -2,6 +2,22 @@
 
 [Open FlowDesk](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html) · [Download source ZIP](https://github.com/mh4962898-cloud/QuantFX-Pro/archive/refs/heads/main.zip)
 
+## TradingView Pine v6 · selection release 1.0.0
+
+1. Open [TradingView Pine](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.0.0&tab=pine) and choose **Copy Pine Script** or [open the source](QuantFX-Pro.pine). Paste it into a new indicator in TradingView Pine Editor. Save, add it to a regular five-minute NSE futures chart and mark it as a favorite.
+2. In [Pine Screener](https://www.tradingview.com/pine-screener/), use one near-month stock future per underlying. Select QuantFX-Pro and **5m** with regular candles. Check that OI is available. The scanner excludes unavailable OI and evaluates only completed bars. Confirm your scan allowance before running. No scan is started by opening this site.
+3. Keep the **whole watchlist**, including rows where Side equals zero. The site needs unfiltered change data for the peer comparison. Copy or prepare the data as a tab-separated or comma-separated table with the exact header below. This is a manual transfer. Do not paste passwords, tokens or account details.
+
+```text
+Symbol,Side,RVOL,MovePct,OIPct,ADX,DateIST,CloseIST,Ready,Industry
+```
+
+4. Use one date and time across the table. Enter dates like 20261217 and candle close times like 1000. Use plain numbers without thousands separators or percent signs. MovePct and OIPct are percentage points. Use root stock symbols such as SBIN, or NSE:SBIN1!. For dated contracts replace the contract identifier with its underlying stock symbol. Do not include index futures or options.
+5. The indicator provides eight numeric plots. Side 1 and -1 are provisional directions and 0 is neutral. Ready 0 excludes the row from ranking. A valid MovePct can still contribute to the industry mean. Industry is an optional extra column you supply. For the closest match use the same industry classifications as the broker scanner for **every** row. When omitted, the board uses its built-in approximate groups and skips unmapped stocks. The [Pine Screener restrictions](https://www.tradingview.com/support/solutions/43000742436/) prevent automatic use of the industry field in Pine.
+6. Choose **Rank long & short**. The result is a fixed snapshot. Only the Stock selection tab uses this import. Other analytics need candle data. Clear the snapshot to return to the current broker or CSV selection. A scan may return fewer than six stocks. An unavailable feed is not evidence of no opportunities.
+
+Pine checks the 15-minute opening range, volume, OI, Nifty relative strength, VWAP, ADX and directional movement. Website ranking uses the supplied candidate flag and rechecks the numeric thresholds and peer direction. It cannot reconstruct candles from the summary. Contract rolls, incomplete watchlists, provider timestamps and rounding may change the results. A Pine alert is a prefilter, not a ranked result.
+
 ## Getting started on a private PC
 
 1. Extract the ZIP. Install Python 3.10 or newer. No extra packages are required.
@@ -12,7 +28,7 @@
 
 Market chart opens Google Finance for the intraday view or TradingView for interval charts in a new tab. Choose an NSE stock or index. Check timestamps and symbol availability. TradingView can show delayed data and its public embed did not support the NSE symbols tested. Live futures screening requires an authenticated local broker session. There is no order submission, notification service or hosted credential form.
 
-## Browser replay without Angel One
+## Historical CSV replay without a broker
 
 On the public dashboard choose Broker login, set the IST cutoff and select Scan CSV. The file is processed in your browser. Use plain UTF-8 comma-separated rows without quoted commas. Use one near-month contract per stock, include the NIFTY index, and order rows within each symbol by ascending five-minute candle start in IST.
 
