@@ -75,7 +75,7 @@ class Broker:
 
     def history(self, token, end, oi=False, index=False):
         start = end.replace(hour=9, minute=15)
-        if not oi and not index and end-start < 21*STEP:
+        if not oi and not index:
             start -= timedelta(days=7)
         return self.post('secure/angelbroking/historical/v1/' +
                          ('getOIData' if oi else 'getCandleData'), {
@@ -109,11 +109,53 @@ def candles(data, end):
     return bars, day
 
 
+def directional_strength(bars, period=14):
+    """Wilder ADX and direction. The common TR denominator cancels in DX."""
+    plus = minus = total = adx = 0.0
+    for i, (prev, cur) in enumerate(zip(bars, bars[1:]), 1):
+        up, down = cur[2]-prev[2], prev[3]-cur[3]
+        if i > period:
+            plus -= plus/period
+            minus -= minus/period
+        plus += up if up > max(down, 0) else 0
+        minus += down if down > max(up, 0) else 0
+        if i < period:
+            continue
+        dx = 100*abs(plus-minus)/(plus+minus) if plus+minus else 0
+        if i < 2*period:
+            total += dx
+            adx = total/period
+        else:
+            adx += (dx-adx)/period
+    return adx, plus-minus
+
+
+def recent_cross(day, direction):
+    weighted = volume = 0
+    offsets = []
+    for _, _, high, low, close, size in day:
+        weighted += (high+low+close)/3*size
+        volume += size
+        if not volume:
+            continue
+        offsets.append(direction*(close-weighted/volume))
+    if len(offsets)<2 or offsets[-1]<=0:
+        return False
+    return any(x<=0 for x in offsets[-4:-1])
+
+
+def one_way(day, direction):
+    closes = [bar[4] for bar in day[-4:]]
+    steps = [direction*(b-a) for a,b in zip(closes,closes[1:])]
+    return (steps[-1]>0 and sum(x>0 for x in steps)>=2
+            and sum(steps)>=0.60*sum(map(abs,steps)))
+
+
 def signal(bars, day, tick, benchmark):
-    if len(bars)<21 or len(day)<4 or not tick>0:
+    if len(bars)<150 or len(day)<4 or not tick>0:
         return
     avg = mean(b[5] for b in bars[-21:-1])
-    if avg<=0 or day[-1][5]<2*avg:
+    if avg<=0 or day[-1][5]<=2*avg:
         return
     vwap = sum(mean(b[2:5])*b[5] for b in day)/sum(b[5] for b in day)
     _,o,h,l,c,v = day[-1]
@@ -124,6 +166,12 @@ def signal(bars, day, tick, benchmark):
     elif move<min(0,benchmark) and c<min(low,vwap,o) and day[-2][4]>=low:
         side = 'SHORT'
     else:
+        return
+    direction = 1 if side=='LONG' else -1
+    if not recent_cross(day,direction) or not one_way(day,direction):
+        return
+    adx, bias = directional_strength(bars[-150:])
+    if adx<=25 or bias*direction<=0:
         return
     return dict(side=side, rv=v/avg)
 
