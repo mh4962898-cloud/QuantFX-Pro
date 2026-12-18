@@ -1,0 +1,58 @@
+const {test}=require('node:test')
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const vm=require('node:vm')
+const html=fs.readFileSync(__dirname+'/../scanner.html','utf8')
+const code=html.split('<script>')[1].split('</script>')[0]
+const sandbox={}
+vm.runInNewContext(code.slice(code.indexOf('const valid='),code.indexOf('const defaultSectors=')),sandbox)
+const cut='2026-12-18T09:35'
+function csv(){
+ const lines=['symbol,industry,expiry,timestamp,open,high,low,close,volume,oi']
+ for(const symbol of ['NIFTY','L1','L2','L3','L4','S1','S2','S3','S4']){
+  const d=symbol[0]==='S'?-1:1
+  for(let i=0;i<154;i++){
+   const t=new Date(Date.UTC(2026,11,16+Math.floor(i/75),9,15+5*(i%75))).toISOString().slice(0,16)
+   const o=i<150?100+(i-149)*.05*d:100
+   const c=i<150?o:100+d*[-.2,.2,.5,symbol==='NIFTY'?1:3][i-150]
+   const v=i===153?250+(Number(symbol[1])||0):100
+   lines.push([symbol,symbol[0],'2026-12-29',t,o,Math.max(o,c)+.5,Math.min(o,c)-.5,c,v,100+i].join(','))
+  }
+ }
+ return lines.join('\n')
+}
+test('independent rankings agree with Python fixture and ignore post-cutoff bars',()=>{
+ const raw=csv()
+ const x=sandbox.selectCSV(raw,cut)
+ assert.equal(x.rows.map(r=>r.name).join(','),'L4,L3,L2,S4,S3,S2')
+ assert.equal(x.rows[0].bars.length,4)
+ assert.deepEqual(sandbox.selectCSV(raw+'\nL4,L,2026-12-29,2026-12-18 09:35,1,2,1,1,1000,10',cut),x)
+})
+test('rejects missing candles and excludes weak volume or falling OI',()=>{
+ assert.throws(()=>sandbox.selectCSV(csv().split('\n').slice(0,-1).join('\n'),cut))
+ for(const replacement of [',200,253',',254,220']){
+  const x=sandbox.selectCSV(csv().replaceAll(',254,253',replacement),cut)
+  assert.equal(x.rows.map(r=>r.name).join(','),'L3,L2,L1,S3,S2,S1')
+ }
+})
+test('public startup, symbol switch, demo, workspace and empty local startup',()=>{
+ for(const origin of ['https://example.org','http://127.0.0.1:8765']){
+  const nodes={}
+  const ctx=new Proxy({},{get:(_,key)=>()=>{}})
+  function element(){return {clientWidth:500,clientHeight:340,getContext:()=>ctx,
+   children:[],value:'',parentElement:{},textContent:'',classList:{toggle(){}},style:{},
+   append(x){this.children.push(x)},querySelector:()=>element(),close(){}}}
+  const getElementById=id=>nodes[id]??=element()
+  const c={document:{createElement:element,getElementById,querySelectorAll:()=>[]},
+   location:{origin},window:{},setInterval(){},setTimeout(){},Option:function(){},
+   cancelAnimationFrame(){},matchMedia:()=>({matches:true}),devicePixelRatio:1,performance,
+   localStorage:{getItem(){return null},setItem(){}}}
+  vm.runInNewContext(code,c)
+  if(origin.includes('127.0.0.1'))continue
+  assert.match(nodes.frame.children[0].src,/NIFTY/)
+  c.publicChart('SBIN')
+  assert.match(nodes.frame.children.at(-1).src,/SBIN/)
+  nodes.example.onclick()
+  for(const i of [0,1,2,3,4,5])vm.runInNewContext('page='+i+';render()',c)
+ }
+})
