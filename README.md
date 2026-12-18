@@ -1,12 +1,20 @@
-# QuantFX Pro
+# QuantFX-Pro 1.0.0
 
-Open-source research tools for Forex backtesting and Indian stock futures screening. No order placement.
+**[Stock selection](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.0.0)** · [TradingView Pine](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.0.0&tab=pine) · [Pine source](QuantFX-Pro.pine) · [Setup and rules](SCANNER.md)
 
-## NSE futures scanner
+This release ranks up to three long and three short NSE stock futures by relative volume. It has no automated entry, exit, stop-loss or order logic for the watchlist. The drawing tools and separate Forex research pages remain available.
 
-[Angel One and Dhan setup and methodology](SCANNER.md) · [QuantFX-Pro FlowDesk](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html)
+| Data source | Where it runs | How to use it |
+| --- | --- | --- |
+| TradingView Pine v6 | TradingView + dashboard | Run the indicator on your futures watchlist and paste the full snapshot into TradingView Pine. |
+| Angel One or Dhan | Local PC | Run `python scanner.py`, then choose Broker login on the local page. |
+| Historical bars | Browser | Broker login → Scan CSV with your own timestamped data and cutoff. |
 
-Run the local Python scanner with Angel One or Dhan for a read-only watchlist of up to three long and three short near-month stock futures. The website links to Google Finance and TradingView charts and can screen your own historical CSV. Only the optional layout demo uses fictional data. Broker connectivity and trading performance have not been verified.
+The public site cannot access broker or TradingView sessions. A blank watchlist means no input has been loaded. No qualifying setups means the supplied data has been screened. Demo data is illustrative. Real-account access, Pine compilation and trading performance are unverified.
+
+## Verification
+
+Run `python -m unittest test_scanner test_brokers` and `node --test tests/*.cjs` on synthetic fixtures. The tests also compare the embedded Pine source to the standalone file. They do not run TradingView.
 
 ## Forex backtester
 
