@@ -66,3 +66,29 @@ class Recovery(unittest.TestCase):
         api.request = Mock(return_value=dict(timestamp=[],open=[],high=[],low=[],close=[]))
         s.live_index(api,END)
         self.assertEqual([call.args[1]['interval'] for call in api.request.call_args_list],[5,1])
+
+class DhanAccess(unittest.TestCase):
+    def test_deactive_profile_stops_before_market_data(self):
+        with patch.object(s.Dhan,'request',return_value={'dhanClientId':'demo','dataPlan':'Deactive'}) as request:
+            api = s.Dhan({'client':'demo','token':'fixture'})
+            s.run(api)
+            request.assert_called_once_with('profile')
+            self.assertIn('inactive',s.session()['status'])
+            self.assertEqual(s.session()['rows'],[])
+
+    def test_denial_stops_without_retry_or_disclosing_payload(self):
+        for raw,expected in [(b'{"errorCode":"DH-902","message":"secret"}','Data APIs access'),
+                             (b'{"data":{"807":"secret"}}','fresh Dhan token'),
+                             (b'secret','Data plan at login')]:
+            with self.subTest(raw=raw), patch('scanner.now',return_value=END.replace(second=15)):
+                with patch.object(s.Dhan,'request',return_value={'dhanClientId':'demo','dataPlan':'Active'}):
+                    api=s.Dhan({'client':'demo','token':'fixture'})
+                api.client=Mock()
+                api.client.open.side_effect=s.HTTPError('https://example.invalid',401,'secret',{},BytesIO(raw))
+                s.run(api)
+                api.client.open.assert_called_once()
+                result=s.session()
+                self.assertTrue(result['denied'])
+                self.assertIn(expected,result['status'])
+                self.assertNotIn('secret',str(result))
+                self.assertEqual(result['rows'],[])
