@@ -59,6 +59,10 @@ test('public startup, symbol switch, demo, workspace and empty local startup',()
   nodes.dhanLocal.onclick()
   assert.equal(nodes.localForm,undefined)
   assert.equal(nodes.localPanel.hidden,true)
+  assert.match(nodes.view.innerHTML,/Futures watchlist/)
+  nodes.pineGo.onclick()
+  assert.match(nodes.view.innerHTML,/Copy Pine Script/)
+  vm.runInNewContext('page=7;render()',c)
   assert.match(nodes.gf.href,/NIFTY/)
   c.publicChart('SBIN')
   assert.match(nodes.direct.href,/SBIN/)
@@ -66,4 +70,36 @@ test('public startup, symbol switch, demo, workspace and empty local startup',()
   nodes.example.onclick()
   for(const i of [0,1,2,3,4,5])vm.runInNewContext('page='+i+';render()',c)
  }
+})
+const pineHeader='Symbol,Side,RVOL,MovePct,OIPct,ADX,DateIST,CloseIST,Ready,Industry'
+function watchlist(){
+ const rows=[pineHeader]
+ for(const d of [1,-1])for(let i=1;i<=5;i++){
+  const group=d>0?'Banks':'Metals'
+  rows.push(['NSE:'+group+i+'1!',i===5?0:d,2+i,d*1.2,1,33,20261217,1000,1,group].join(','))
+ }
+ return rows.join('\n')
+}
+test('Pine import ranks both sides after peer check and keeps neutral names out',()=>{
+ const r=sandbox.rankSnapshot(watchlist(),new Map())
+ assert.equal(r.rows.map(x=>x.symbol).join(','),'BANKS4,BANKS3,BANKS2,METALS4,METALS3,METALS2')
+ assert.equal(r.count,10)
+ const changed=watchlist().replaceAll(',1.2,1,33,',',1.2,-1,33,')
+ assert.equal(sandbox.rankSnapshot(changed,new Map()).rows.length,3)
+})
+test('Pine import rejects inconsistent dates, duplicate symbols and isolated moves',()=>{
+ const rank=x=>sandbox.rankSnapshot(x,new Map())
+ assert.throws(()=>rank(watchlist().replace('1000','1005')),/Mixed/)
+ assert.throws(()=>rank(watchlist().replace('Banks2','Banks1')),/duplicate/)
+ assert.equal(rank(watchlist().split('\n').slice(0,3).join('\n')).rows.length,0)
+ assert.equal(rank(watchlist().replaceAll(',33,',',25,')).rows.length,0)
+ const x=rank(watchlist().replaceAll(',1000,1,',',1000,0,'))
+ assert.equal(x.rows.length,0)
+ assert.equal(x.missing,10)
+})
+test('published copy source is byte-identical to the standalone selection script',()=>{
+ const pine=fs.readFileSync(__dirname+'/../QuantFX-Pro.pine','utf8')
+ assert.equal(html.split('id="pineSource">')[1].split('</script>')[0],pine)
+ assert.doesNotMatch(pine,/strategy\.|lookahead_on/)
+ assert.equal(pine.match(/^plot\(/gm).length,8)
 })
