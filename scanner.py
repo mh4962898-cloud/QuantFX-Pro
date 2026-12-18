@@ -173,7 +173,8 @@ def signal(bars, day, tick, benchmark):
     adx, bias = directional_strength(bars[-150:])
     if adx<=25 or bias*direction<=0:
         return
-    return dict(side=side, rv=v/avg)
+    return dict(side=side, rv=v/avg, adx=adx, vwap=vwap, change=100*move,
+                bars=[dict(t=int(t.timestamp()),o=o,h=h,l=l,c=c,v=v) for t,o,h,l,c,v in day])
 
 def oi_change(data, end):
     values = {stamp(x['time']):float(x['oi']) for x in data}
@@ -191,11 +192,13 @@ def scan(api, contracts, sectors, end):
     benchmark = idx[-1][4]/idx[0][1]-1
     groups = defaultdict(dict)
     candidates = []
+    market = []
     for name,(expiry,token,tick) in contracts.items():
         if now()>=end+STEP:
             raise TimeoutError()
         try:
             bars, day = candles(api.history(token,end),end)
+            market.append((name,100*(day[-1][4]/day[0][1]-1)))
             sector = sectors.get(name)
             if sector:
                 groups[sector][name] = day[-1][4]/day[0][1]-1
@@ -225,13 +228,30 @@ def scan(api, contracts, sectors, end):
             base['errors'] += 1
             continue
         if change is not None:
-            bucket.append(dict(name=item['name'],side=item['side'],expiry=item['expiry']))
+            bucket.append(dict(item,oi=change,ratio=item['rv']))
         if all(len(group)==3 for group in picks.values()):
             break
     if now()>=end+STEP:
         raise TimeoutError()
     rows = picks['LONG'] + picks['SHORT']
-    STATE = dict(base,status='Watchlist' if rows else ('Incomplete data' if base['errors']
+    if rows and hasattr(api,'post'):
+        tokens = {contracts[r['name']][1]:r for r in rows}
+        try:
+            quotes = api.post('secure/angelbroking/market/v1/quote',
+                              dict(mode='FULL',exchangeTokens={'NFO':list(tokens)}))
+            for quote in quotes['fetched']:
+                row = tokens[str(quote['symbolToken'])]
+                depth = quote['depth']
+                pair = [sum(int(x['quantity']) for x in depth[side][:5]
+                            if float(x['price'])>0) for side in ('buy','sell')]
+                if sum(pair)>0:
+                    row['depth'] = pair
+        except (ValueError, KeyError, TypeError, OSError, OverflowError):
+            pass  # The optional book is independent of the candle-based ranking.
+    if now()>=end+STEP:
+        raise TimeoutError()
+    STATE = dict(base,market=market,sectors=[(k,sectors[k]) for k,_ in market if k in sectors],
+                 status='Watchlist' if rows else ('Incomplete data' if base['errors']
                  else 'No matching setup'),rows=rows, mapped=len(contracts.keys() & sectors.keys()))
 
 

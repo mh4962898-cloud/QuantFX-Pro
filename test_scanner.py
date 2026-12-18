@@ -103,7 +103,12 @@ class Checks(unittest.TestCase):
         s.scan(Fake(),contracts,groups,end)
         self.assertEqual([r['name'] for r in s.STATE['rows']],['L4','L3','L2','S4','S3','S2'])
         for r in s.STATE['rows']:
-            self.assertEqual(set(r),{'name','side','expiry'})
+            self.assertEqual(len(r['bars']),4)
+            self.assertGreater(r['ratio'],2)
+            self.assertGreater(r['adx'],25)
+            self.assertGreater(r['oi'],0)
+            self.assertFalse({'entry','stop','target'} & r.keys())
+        self.assertEqual(len(s.STATE['market']),8)
 
 if __name__=='__main__':
     unittest.main()

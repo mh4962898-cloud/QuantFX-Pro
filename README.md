@@ -4,13 +4,13 @@ Open-source research tools for Forex backtesting and Indian stock futures screen
 
 ## NSE futures scanner
 
-[Angel One setup and methodology](SCANNER.md) · [Example dashboard](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html)
+[Angel One setup and methodology](SCANNER.md) · [QuantFX-Pro FlowDesk](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html)
 
-Run the local Python scanner for a read-only watchlist of up to three long and three short near-month stock futures. The public preview uses fictional data. Broker connectivity and trading performance have not been verified.
+Run the local Python scanner for a read-only watchlist of up to three long and three short near-month stock futures. The website opens a TradingView chart and can screen your own historical CSV. Only the optional layout demo uses fictional data. Broker connectivity and trading performance have not been verified.
 
-## Getting started
+## Forex backtester
 
-Download `index.html` and open it in a modern browser. Select a chronological CSV with `open,high,low,close` headers, set the strategy parameters and run the backtest. Prices must be positive and rows must be in oldest-first order. Data stays in your browser.
+Download `forex.html` and open it in a modern browser. Select a chronological CSV with `open,high,low,close` headers, set the strategy parameters and run the backtest. Prices must be positive and rows must be in oldest-first order. Data stays in your browser.
 
 ## Implemented
 
@@ -35,7 +35,7 @@ Contributions and reproducible bug reports are welcome. For educational research
 - [Historical validation report](VALIDATION-M5.md)
 - [Third-party XAUUSD M5 sample](https://github.com/getdata-finance/xauusd-5m-ohlcv-metals-historical-data/blob/main/XAUUSD_5m.csv) (publisher's historical data; not independently reconciled to broker prices).
 
-The M5 lab uses EMA, ADX and ATR with chronological walk-forward windows, a separate final 20% holdout, estimated trading costs and trade CSV export. In the reported sample it did **not** meet the minimum trade count or win-rate research targets. The original index.html is retained. Browser deployment and live trading have not been independently validated. No claim of future profitability.
+The M5 lab uses EMA, ADX and ATR with chronological walk-forward windows, a separate final 20% holdout, estimated trading costs and trade CSV export. In the reported sample it did **not** meet the minimum trade count or win-rate research targets. The original forex.html is retained. Browser deployment and live trading have not been independently validated. No claim of future profitability.
 
 ## Test the M5 engine
 
@@ -45,6 +45,7 @@ From the repository root, run the following command with Node.js 22 or later. No
 node --test tests/m5-engine.test.cjs
 ```
 
-The ten checks use synthetic bars to exercise CSV validation, indicator timing, order execution, costs, statistics and the holdout split. For example, when a price gap crosses a stop, the tests check that both long and short positions exit at the opening price. These checks do not measure trading performance or cover the separate `index.html` prototype.
+The ten checks use synthetic bars to exercise CSV validation, indicator timing, order execution, costs, statistics and the holdout split. For example, when a price gap crosses a stop, the tests check that both long and short positions exit at the opening price. These checks do not measure trading performance or cover the separate `forex.html` prototype.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports and pull requests.
+
