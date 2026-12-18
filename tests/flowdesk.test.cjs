@@ -48,7 +48,17 @@ test('public startup, symbol switch, demo, workspace and empty local startup',()
    cancelAnimationFrame(){},matchMedia:()=>({matches:true}),devicePixelRatio:1,performance,
    localStorage:{getItem(){return null},setItem(){}}}
   vm.runInNewContext(code,c)
-  if(origin.includes('127.0.0.1'))continue
+  if(origin.includes('127.0.0.1')){
+   nodes.dhanLocal.onclick()
+   assert.match(nodes.localForm.innerHTML,/DhanHQ access token/)
+   nodes.angelLocal.onclick()
+   assert.match(nodes.localForm.innerHTML,/Current TOTP/)
+   assert.doesNotMatch(nodes.localForm.innerHTML,/DhanHQ access token/)
+   continue
+  }
+  nodes.dhanLocal.onclick()
+  assert.equal(nodes.localForm,undefined)
+  assert.equal(nodes.localPanel.hidden,true)
   assert.match(nodes.gf.href,/NIFTY/)
   c.publicChart('SBIN')
   assert.match(nodes.direct.href,/SBIN/)
