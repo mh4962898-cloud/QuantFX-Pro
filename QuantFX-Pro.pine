@@ -1,0 +1,86 @@
+//@version=6
+// QuantFX-Pro 1.0.0 | MIT | NSE stock futures, regular 5-minute bars.
+// Use one near-month future per underlying. Keep Side=0 rows for peer checks.
+indicator("QuantFX-Pro | Stock Selection", shorttitle="QFX Select", overlay=false, precision=6, calc_bars_count=500, max_bars_back=200)
+const string TZ = "Asia/Kolkata"
+opening() =>
+    hour(time, TZ) == 9 and minute(time, TZ) == 15
+
+sessionMove() =>
+    float first = ta.valuewhen(opening(), open, 0)
+    int firstTime = ta.valuewhen(opening(), time, 0)
+    first > 0 and dayofmonth(firstTime, TZ) == dayofmonth(time, TZ) ? 100 * (close / first - 1) : na
+
+// Match the local scanner's rolling 150-bar Wilder calculation.
+strength() =>
+    float pos = 0.0
+    float neg = 0.0
+    float total = 0.0
+    float adx = na
+    if not na(high[149])
+        for i = 1 to 149
+            int k = 149 - i
+            float up = high[k] - high[k+1]
+            float down = low[k+1] - low[k]
+            if i > 14
+                pos -= pos / 14
+                neg -= neg / 14
+            pos += up > math.max(down, 0) ? up : 0
+            neg += down > math.max(up, 0) ? down : 0
+            if i >= 14
+                float dx = pos + neg > 0 ? 100 * math.abs(pos - neg) / (pos + neg) : 0
+                if i < 28
+                    total += dx
+                    adx := total / 14
+                else
+                    adx += (dx - adx) / 14
+    [adx, pos - neg]
+
+[nifty, nTime] = request.security("NSE:NIFTY", "5", [sessionMove(), time], gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[oi, oiTime] = request.security(ticker.standard(syminfo.tickerid) + "_OI", "5", [close, time], gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+float oiPct = oiTime == time and oiTime[1] == time[1] and oi[1] > 0 and oi > 0 ? 100 * (oi / oi[1] - 1) : na
+float move = sessionMove()
+float priorVol = ta.sma(volume[1], 20)
+float rvol = priorVol > 0 ? volume / priorVol : na
+[adx14, bias] = strength()
+int elapsed = hour(time, TZ) * 60 + minute(time, TZ) - 555
+int count = ta.barssince(opening())
+bool complete = timeframe.isminutes and timeframe.multiplier == 5 and syminfo.prefix == "NSE" and syminfo.type == "futures" and elapsed >= 15 and elapsed < 340 and count * 5 == elapsed
+var float top = na
+var float bottom = na
+var float pv = 0.0
+var float vol = 0.0
+if opening()
+    top := high
+    bottom := low
+    pv := 0
+    vol := 0
+else if elapsed >= 0 and elapsed < 15
+    top := math.max(top, high)
+    bottom := math.min(bottom, low)
+pv += hlc3 * volume
+vol += volume
+float offsetVW = vol > 0 ? close - pv / vol : na
+int d = move > 0 ? 1 : move < 0 ? -1 : 0
+bool crossed = d * offsetVW > 0 and (d * offsetVW[1] <= 0 or d * offsetVW[2] <= 0 or d * offsetVW[3] <= 0)
+bool breakout = d == 1 ? close > top and close[1] <= top : close < bottom and close[1] >= bottom
+float stepMove = ta.change(close)
+float path = math.abs(stepMove) + math.abs(stepMove[1]) + math.abs(stepMove[2])
+bool momentum = d * stepMove > 0 and (d * stepMove[1] > 0 or d * stepMove[2] > 0) and d * (close - close[3]) >= 0.60 * path
+bool ready = complete and nTime == time and not na(nifty) and not na(move) and not na(oiPct) and not na(adx14) and not na(rvol)
+bool passAll = ready and d != 0 and d * (move - nifty) > 0 and d * (close - open) > 0 and breakout and crossed and momentum and adx14 > 25 and bias * d > 0 and oiPct > 0 and rvol > 2
+int side = passAll ? d : 0
+int dateKey = year(time_close, TZ) * 10000 + month(time_close, TZ) * 100 + dayofmonth(time_close, TZ)
+int clockKey = hour(time_close, TZ) * 100 + minute(time_close, TZ)
+// During an unfinished bar only the prior closed bar is eligible.
+int j = barstate.isconfirmed ? 0 : 1
+plot(side[j], "Side", color=side[j] > 0 ? color.teal : color.red, style=plot.style_columns)
+plot(rvol[j], "RVOL", display=display.data_window)
+plot(complete[j] ? move[j] : na, "MovePct", display=display.data_window)
+plot(oiPct[j], "OIPct", display=display.data_window)
+plot(adx14[j], "ADX", display=display.data_window)
+plot(dateKey[j], "DateIST", display=display.data_window)
+plot(clockKey[j], "CloseIST", display=display.data_window)
+plot(ready[j] ? 1 : 0, "Ready", display=display.data_window)
+alertcondition(barstate.isconfirmed and side == 1, "Long candidate", "{{ticker}} long candidate. Check industry peers.")
+alertcondition(barstate.isconfirmed and side == -1, "Short candidate", "{{ticker}} short candidate. Check industry peers.")
