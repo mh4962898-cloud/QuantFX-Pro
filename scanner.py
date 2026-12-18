@@ -33,7 +33,7 @@ def publish(api, **fields):
     with LOCK:
         if getattr(api, 'stopped', None) is not None and api.stopped.is_set():
             raise InterruptedError()
-        STATE = fields
+        STATE = dict(fields,revision=uuid.uuid4().hex)
 
 
 def dhan_contracts(records, today):
@@ -105,9 +105,11 @@ class Broker:
             raise ValueError('SmartAPI rejected request')
         return obj['data']
 
-    def history(self, token, end, oi=False, index=False):
+    def history(self, token, end, oi=False, index=False, review=False):
         start = end.replace(hour=9, minute=15)
-        if not oi and not index:
+        if review and index:
+            start -= timedelta(days=14)
+        elif not review and not oi and not index:
             start -= timedelta(days=7)
         return self.post('secure/angelbroking/historical/v1/' +
                          ('getOIData' if oi else 'getCandleData'), {
@@ -144,17 +146,19 @@ class Dhan:
         with build_opener().open(DHAN_MASTER, timeout=35) as response:
             return dhan_contracts(csv.DictReader(io.TextIOWrapper(response,encoding='utf-8-sig')),today)
 
-    def history(self, token, end, oi=False, index=False):
+    def history(self, token, end, oi=False, index=False, review=False):
         if oi:
             return self.oi[(token,end)]
         start = end.replace(hour=9,minute=15)
         if index:
             self.oi.clear()
-        else:
+            if review:
+                start -= timedelta(days=14)
+        elif not review:
             start -= timedelta(days=7)
         payload = dict(securityId='13' if index else str(token),
                        exchangeSegment='IDX_I' if index else 'NSE_FNO',
-                       instrument='INDEX' if index else 'FUTSTK',interval=5,oi=not index,
+                       instrument='INDEX' if index else 'FUTSTK',interval=5,oi=not index and not review,
                        fromDate=start.strftime('%Y-%m-%d %H:%M:%S'),
                        toDate=end.strftime('%Y-%m-%d %H:%M:%S'))
         raw = self.request('charts/intraday',payload)
@@ -163,7 +167,7 @@ class Dhan:
         if any(len(raw[k])!=len(times) for k in keys):
             raise ValueError('Incomplete history')
         volumes = raw.get('volume') or ([0]*len(times) if index else [])
-        if not index:
+        if not index and not review:
             self.oi[token,end] = [dict(time=t.isoformat(),oi=value) for t,value in
                 zip(times,raw.get('open_interest') or [],strict=True) if end-2*STEP<=t<end]
         return [[t.isoformat(),*(raw[k][i] for k in keys),volumes[i] or 0]
@@ -276,11 +280,11 @@ def oi_change(data, end):
         return round(100*(b/a-1),3)
 
 
-def scan(api, contracts, sectors, end):
+def scan(api, contracts, sectors, end, index_records=None):
     base = dict(asof=end.strftime('%H:%M'), expires=(end+STEP).timestamp()*1000,
                 total=len(contracts), rows=[], checked=0, errors=0)
     publish(api,**base,status='Checking Nifty 50')
-    _, idx = candles(api.history('99926000',end,index=True),end)
+    _, idx = candles(index_records if index_records is not None else api.history('99926000',end,index=True),end)
     benchmark = idx[-1][4]/idx[0][1]-1
     groups = defaultdict(dict)
     candidates = []
@@ -347,30 +351,145 @@ def scan(api, contracts, sectors, end):
                  else 'No matching setup'), mapped=len(contracts.keys() & sectors.keys()))
 
 
+def live_window(t):
+    return t.weekday() < 5 and 575 <= t.hour * 60 + t.minute < 900
+
+
+def session_cutoff(t):
+    # Review a common 09:15–15:30 window, never a partial day.
+    close = t.replace(hour=15, minute=30, second=0, microsecond=0)
+    return close if t >= close + timedelta(seconds=10) else close - timedelta(days=1)
+
+
+def last_complete(api, cutoff):
+    raw = api.history('99926000', cutoff, index=True, review=True)
+    sessions = defaultdict(list)
+    for row in raw or []:
+        t = stamp(row[0])
+        if t < cutoff and 555 <= t.hour * 60 + t.minute < 930:
+            sessions[t.date()].append(row)
+    for date in sorted(sessions, reverse=True):
+        end = datetime.combine(date, cutoff.timetz())
+        if not cutoff - timedelta(days=14) <= end <= cutoff:
+            continue
+        try:
+            _, day = candles(sessions[date], end)
+        except (ValueError, TypeError):
+            continue
+        return end, day
+    raise ValueError('No complete index session')
+
+
+def sector_names():
+    req = Request(SECTORS, headers={'User-Agent':'Mozilla/5.0'})
+    with build_opener().open(req, timeout=15) as f:
+        return {x['Symbol']:x['Industry'] for x in csv.DictReader(
+            io.TextIOWrapper(f,encoding='utf-8-sig')) if x['Industry'].strip()}
+
+
+def review_session(api, t, holiday=False):
+    cutoff = session_cutoff(t)
+    publish(api, status='Finding last complete Nifty session', rows=[])
+    end, index = last_complete(api, cutoff)
+    label = 'Historical · '+end.strftime('%d %b %Y')+' · 09:15–15:30 IST'
+    if holiday:
+        label += ' · current session unavailable'
+    charts = []
+    sectors = {}
+    market = []
+    errors = 0
+    total = 0
+
+    def add(name, day, expiry=''):
+        change = 100*(day[-1][4]/day[0][1]-1)
+        charts.append(dict(symbol=name,expiry=expiry,change=change,
+                           bars=[[int(ts.timestamp()),o,h,l,c,v] for ts,o,h,l,c,v in day]))
+        if expiry:
+            market.append((name, change))
+
+    def send(message):
+        publish(api, status=label+' · '+message, historical=True, rows=[],
+                day=end.date().isoformat(), total=total, checked=len(market), errors=errors,
+                market=list(market), charts=list(charts),
+                sectors=[(k,sectors[k]) for k,_ in market if k in sectors])
+
+    add('NIFTY',index)
+    send('Loading contracts')
+    try:
+        contracts = api.contracts(end.date())
+        total = len(contracts)
+    except Exception:
+        send('Index only · futures master unavailable')
+        return False
+    try:
+        sectors = sector_names()
+    except Exception:
+        sectors = {}
+    send('Loading futures')
+    for i,(name,(expiry,token,_)) in enumerate(contracts.items(),1):
+        if api.stopped.is_set() or (not holiday and live_window(now())) or session_cutoff(now())!=cutoff:
+            return False
+        try:
+            records = api.history(token,end,review=True)
+            _, day = candles(records,end)
+            add(name,day,expiry.isoformat())
+        except (ValueError, TypeError, KeyError, IndexError, OSError, OverflowError):
+            errors += 1
+        if i==1 or i%25==0:
+            send('Loading futures')
+        if i>=12 and not market:
+            break
+    send('Session review' if market else 'Index only · check futures data access')
+    # Brokers may publish the last candle a few minutes after the cutoff.
+    if end < cutoff and cutoff.weekday()<5 and t-cutoff < timedelta(minutes=15):
+        return False
+    return bool(market)
+
+
 def run(api):
-    previous = None
-    loaded = None
+    previous = loaded = reviewed = None
+    retry_after = 0
     while not api.stopped.is_set():
         t = now()
         end = t.replace(minute=t.minute//5*5,second=0,microsecond=0)
-        if t.weekday()>=5 or not 575<=end.hour*60+end.minute<900:
-            publish(api,status='Outside scan hours · 09:35–15:00 IST', rows=[])
-        elif end!=previous and (t-end).total_seconds()>=6:
-            previous = end
-            try:
-                if loaded!=t.date():
-                    contracts = api.contracts(t.date())
-                    with build_opener().open(Request(SECTORS, headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as f:
-                        sectors = {x['Symbol']:x['Industry'] for x in csv.DictReader(
-                            io.TextIOWrapper(f,encoding='utf-8-sig')) if x['Industry'].strip()}
-                    if not contracts.keys() & sectors.keys():
-                        raise ValueError()
-                    loaded = t.date()
-                scan(api, contracts, sectors, end)
-            except Exception:
-                if api.stopped.is_set():
-                    return
-                publish(api,status='Data unavailable · check session, sources or holiday',rows=[])
+        stage = 'market data'
+        try:
+            holiday = False
+            if live_window(t):
+                if end==previous or (t-end).total_seconds()<6:
+                    api.stopped.wait(2)
+                    continue
+                previous = end
+                stage = 'current Nifty candles'
+                records = api.history('99926000',end,index=True)
+                holiday = not records or not any(stamp(r[0]).date()==t.date() for r in records)
+                if not holiday:
+                    reviewed = None
+                    retry_after = 0
+                    if loaded!=t.date():
+                        stage = 'contract master'
+                        contracts = api.contracts(t.date())
+                        stage = 'industry file'
+                        sectors = sector_names()
+                        if not contracts.keys() & sectors.keys():
+                            raise ValueError()
+                        loaded = t.date()
+                    stage = 'live scan'
+                    scan(api, contracts, sectors, end, records)
+            if holiday or not live_window(t):
+                key = (session_cutoff(t),holiday)
+                if key!=reviewed and time.monotonic()>=retry_after:
+                    stage = 'historical candles'
+                    if review_session(api,t,holiday):
+                        reviewed = key
+                    else:
+                        retry_after = time.monotonic()+300
+        except Exception:
+            if api.stopped.is_set():
+                return
+            reviewed = None
+            retry_after = time.monotonic()+120 if stage=='historical candles' else 0
+            publish(api,status='Unavailable · '+stage+' · check API data access and session',rows=[])
         api.stopped.wait(2)
 
 
@@ -421,9 +540,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Host')!=SITE or self.path not in ('/','/snapshot'):
             return self.send_error(404)
         snapshot = self.path=='/snapshot'
-        body = json.dumps(session(),allow_nan=False).encode() if snapshot else Path(
+        payload = session() if snapshot else {}
+        etag = '"'+payload['revision']+'"' if 'revision' in payload else None
+        if etag and self.headers.get('If-None-Match')==etag:
+            self.send_response(304)
+            self.end_headers()
+            return
+        body = json.dumps(payload,allow_nan=False).encode() if snapshot else Path(
             __file__).with_name('scanner.html').read_bytes()
         self.send_response(200)
+        if etag:
+            self.send_header('ETag',etag)
         self.send_header('Content-Type', 'application/json' if snapshot else 'text/html; charset=utf-8')
         self.send_header('Cache-Control','no-store')
         self.send_header('Cross-Origin-Resource-Policy','same-origin')
