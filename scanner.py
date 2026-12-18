@@ -91,7 +91,7 @@ def diagnostic(exc):
 
 
 def blocked(exc):
-    return diagnostic(exc) in {'HTTP 401','HTTP 403','HTTP 429','AG8001','AG8002','AG8003'}
+    return isinstance(exc,DhanAccessError) or diagnostic(exc) in {'HTTP 401','HTTP 403','HTTP 429','AG8001','AG8002','AG8003'}
 
 
 class Broker:
@@ -143,6 +143,30 @@ class Broker:
             'todate': (end-timedelta(minutes=1)).strftime('%Y-%m-%d %H:%M')})
 
 
+class DhanAccessError(FeedError):
+    """Stop the session until the operator reconnects."""
+
+
+def dhan_denial(response, plan):
+    # Never forward response messages, which can include account details.
+    try:
+        body = json.loads(response.read(16384))
+    except (ValueError, OSError):
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    errors = body.get('data')
+    code = str(body.get('errorCode') or body.get('error_code') or '')
+    if not code and isinstance(errors,dict):
+        code = next((k for k in errors if re.fullmatch(r'80[6-9]|810',k)), '')
+    prefix = 'Dhan HTTP '+str(response.code)+' · '
+    if code in ('806','DH-902'):
+        return prefix+code+' · Check Data APIs access in Dhan Web, then reconnect'
+    if code in ('807','808','809','810','DH-901'):
+        return prefix+code+' · Verify Client ID and reconnect with a fresh Dhan token'
+    return prefix+'Data plan at login · '+plan+' · Check Data APIs and reconnect with a fresh token'
+
+
 class Dhan:
     name = 'Dhan'
 
@@ -157,6 +181,8 @@ class Dhan:
         profile = self.request('profile')
         if str(profile.get('dhanClientId',''))!=credentials['client']:
             raise ValueError('Wrong account')
+        self.plan = {'active':'Active','deactive':'Inactive','inactive':'Inactive'}.get(
+            str(profile.get('dataPlan','')).strip().lower(),'Unknown')
 
     def request(self, route, payload=None):
         if self.stopped.wait(max(0,self.last+.25-time.monotonic())):
@@ -164,8 +190,14 @@ class Dhan:
         self.last = time.monotonic()
         req = Request('https://api.dhan.co/v2/'+route,
                       None if payload is None else json.dumps(payload).encode(),self.headers)
-        with self.client.open(req, timeout=9) as response:
-            return json.load(response)
+        try:
+            with self.client.open(req, timeout=9) as response:
+                return json.load(response)
+        except HTTPError as exc:
+            if exc.code not in (401,403):
+                raise
+            with exc:
+                raise DhanAccessError(dhan_denial(exc,getattr(self,'plan','Unknown'))) from None
 
     def contracts(self, today):
         with build_opener().open(DHAN_MASTER, timeout=35) as response:
@@ -394,6 +426,8 @@ def scan(api, contracts, sectors, end, index_records=None, paused=""):
             continue
         try:
             change = oi_change(api.history(contracts[item['name']][1],end,oi=True),end)
+        except DhanAccessError:
+            raise
         except Exception:
             base['errors'] += 1
             continue
@@ -416,6 +450,8 @@ def scan(api, contracts, sectors, end, index_records=None, paused=""):
                             if float(x['price'])>0) for side in ('buy','sell')]
                 if sum(pair)>0:
                     row['depth'] = pair
+        except DhanAccessError:
+            raise
         except (ValueError, KeyError, TypeError, OSError, OverflowError):
             pass  # The optional book is independent of the candle-based ranking.
     if now()>=end+STEP:
@@ -492,11 +528,15 @@ def review_session(api, t, holiday=False):
     try:
         contracts = api.contracts(end.date())
         total = len(contracts)
+    except DhanAccessError:
+        raise
     except Exception:
         send('Index only · futures master unavailable')
         return False
     try:
         sectors = sector_names()
+    except DhanAccessError:
+        raise
     except Exception:
         sectors = {}
     send('Loading futures')
@@ -507,6 +547,8 @@ def review_session(api, t, holiday=False):
             records = api.history(token,end,review=True)
             _, day = candles(records,end)
             add(name,day,expiry.isoformat())
+        except DhanAccessError:
+            raise
         except (ValueError, TypeError, KeyError, IndexError, OSError, OverflowError):
             errors += 1
         if i==1 or i%25==0:
@@ -521,6 +563,18 @@ def review_session(api, t, holiday=False):
 
 
 def run(api):
+    try:
+        if getattr(api,'plan',None)=='Inactive':
+            raise DhanAccessError('Dhan Data API inactive · Dhan Web → Profile → Get Trading & Data APIs → Data APIs · Reconnect after activation')
+        scan_loop(api)
+    except DhanAccessError as exc:
+        if not api.stopped.is_set():
+            publish(api,status=str(exc),rows=[],denied=True)
+    except InterruptedError:
+        return
+
+
+def scan_loop(api):
     previous = loaded = reviewed = None
     retry_after = 0
     while not api.stopped.is_set():
@@ -559,6 +613,8 @@ def run(api):
                         reviewed = key
                     else:
                         retry_after = time.monotonic()+300
+        except DhanAccessError:
+            raise
         except Exception as exc:
             if api.stopped.is_set():
                 return
