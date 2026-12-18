@@ -1,6 +1,6 @@
-"""Local, read-only Angel One futures scanner. Python 3.10+."""
+"""Local, read-only Angel One and Dhan futures scanner. Python 3.10+."""
 import csv
-import getpass
+import ipaddress
 import io
 import json
 import math
@@ -22,7 +22,31 @@ SITE = '127.0.0.1:8765'
 MASTER = 'https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json'
 SECTORS = 'https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv'
 API = 'https://apiconnect.angelone.in/rest/'
-STATE = dict(status='Preparing instruments', rows=[])
+DHAN_MASTER = 'https://images.dhan.co/api-data/api-scrip-master-detailed.csv'
+STATE = dict(status='Choose Angel One or Dhan to connect', rows=[])
+ACTIVE = None
+LOCK = threading.Lock()
+
+
+def publish(api, **fields):
+    global STATE
+    with LOCK:
+        if getattr(api, 'stopped', None) is not None and api.stopped.is_set():
+            raise InterruptedError()
+        STATE = fields
+
+
+def dhan_contracts(records, today):
+    result = {}
+    for row in records:
+        if row['EXCH_ID']!='NSE' or row['SEGMENT']!='D' or row['INSTRUMENT']!='FUTSTK':
+            continue
+        name = row['UNDERLYING_SYMBOL'].strip()
+        expiry = datetime.fromisoformat(row['SM_EXPIRY_DATE'][:10]).date()
+        if name and expiry>=today and (name not in result or expiry<result[name][0]):
+            result[name] = (expiry, row['SECURITY_ID'], float(row['TICK_SIZE']))
+    return result
+
 
 
 def now():
@@ -47,24 +71,32 @@ def instruments(records, today):
 
 
 class Broker:
-    def __init__(self):
+    name = 'Angel One'
+
+    def contracts(self, today):
+        with build_opener().open(MASTER, timeout=25) as f:
+            return instruments(json.load(f), today)
+
+    def __init__(self, credentials):
+        self.stopped = threading.Event()
         self.client = build_opener(NoRedirect)
         self.last = 0
         with socket.create_connection(('apiconnect.angelone.in', 443), timeout=10) as s:
             local = s.getsockname()[0]
-        public = input('Your public IPv4 for SmartAPI headers: ').strip()
+        public = str(ipaddress.IPv4Address(credentials['ip']))
         self.headers = {
             'X-ClientLocalIP': local, 'X-ClientPublicIP': public,
             'X-MACAddress': ':'.join(f'{b:02x}' for b in uuid.getnode().to_bytes(6,'big')),
             'X-UserType': 'USER', 'X-SourceID': 'WEB', 'Accept': 'application/json',
-            'Content-Type': 'application/json', 'X-PrivateKey': getpass.getpass('SmartAPI key: ')}
+            'Content-Type': 'application/json', 'X-PrivateKey': credentials['key']}
         login = self.post('auth/angelbroking/user/v1/loginByPassword', {
-            'clientcode': input('Angel One client ID: ').strip(),
-            'password': getpass.getpass('PIN: '), 'totp': getpass.getpass('Current TOTP: ')})
+            'clientcode': credentials['client'],
+            'password': credentials['pin'], 'totp': credentials['totp']})
         self.headers['Authorization'] = 'Bearer ' + login['jwtToken'].removeprefix('Bearer ')
 
     def post(self, route, body):
-        time.sleep(max(0, self.last + .55 - time.monotonic()))
+        if self.stopped.wait(max(0, self.last + .55 - time.monotonic())):
+            raise InterruptedError()
         self.last = time.monotonic()
         req = Request(API + route, json.dumps(body).encode(), self.headers)
         with self.client.open(req, timeout=8) as response:
@@ -82,6 +114,67 @@ class Broker:
             'exchange': 'NSE' if index else 'NFO', 'symboltoken': token,
             'interval': 'FIVE_MINUTE', 'fromdate': start.strftime('%Y-%m-%d %H:%M'),
             'todate': (end-timedelta(minutes=1)).strftime('%Y-%m-%d %H:%M')})
+
+
+class Dhan:
+    name = 'Dhan'
+
+    def __init__(self, credentials):
+        self.client = build_opener(NoRedirect)
+        self.stopped = threading.Event()
+        self.last = 0
+        self.oi = {}
+        self.headers = {'access-token':credentials['token'], 'client-id':credentials['client'],
+                        'dhanClientId':credentials['client'], 'Content-Type':'application/json',
+                        'Accept':'application/json'}
+        profile = self.request('profile')
+        if str(profile.get('dhanClientId',''))!=credentials['client']:
+            raise ValueError('Wrong account')
+
+    def request(self, route, payload=None):
+        if self.stopped.wait(max(0,self.last+.25-time.monotonic())):
+            raise InterruptedError()
+        self.last = time.monotonic()
+        req = Request('https://api.dhan.co/v2/'+route,
+                      None if payload is None else json.dumps(payload).encode(),self.headers)
+        with self.client.open(req, timeout=9) as response:
+            return json.load(response)
+
+    def contracts(self, today):
+        with build_opener().open(DHAN_MASTER, timeout=35) as response:
+            return dhan_contracts(csv.DictReader(io.TextIOWrapper(response,encoding='utf-8-sig')),today)
+
+    def history(self, token, end, oi=False, index=False):
+        if oi:
+            return self.oi[(token,end)]
+        start = end.replace(hour=9,minute=15)
+        if index:
+            self.oi.clear()
+        else:
+            start -= timedelta(days=7)
+        payload = dict(securityId='13' if index else str(token),
+                       exchangeSegment='IDX_I' if index else 'NSE_FNO',
+                       instrument='INDEX' if index else 'FUTSTK',interval=5,oi=not index,
+                       fromDate=start.strftime('%Y-%m-%d %H:%M:%S'),
+                       toDate=end.strftime('%Y-%m-%d %H:%M:%S'))
+        raw = self.request('charts/intraday',payload)
+        times = [datetime.fromtimestamp(int(t),IST) for t in raw['timestamp']]
+        keys = ['open','high','low','close']
+        if any(len(raw[k])!=len(times) for k in keys):
+            raise ValueError('Incomplete history')
+        volumes = raw.get('volume') or ([0]*len(times) if index else [])
+        if not index:
+            self.oi[token,end] = [dict(time=t.isoformat(),oi=value) for t,value in
+                zip(times,raw.get('open_interest') or [],strict=True) if end-2*STEP<=t<end]
+        return [[t.isoformat(),*(raw[k][i] for k in keys),volumes[i] or 0]
+                for i,t in enumerate(times) if t<end]
+
+    def post(self, route, body):
+        if route!='secure/angelbroking/market/v1/quote':
+            raise ValueError('Unsupported quote request')
+        result = self.request('marketfeed/quote',{'NSE_FNO':[int(t) for t in body['exchangeTokens']['NFO']]})
+        return {'fetched':[dict(symbolToken=k,depth=v.get('depth',{}))
+                           for k,v in result['data']['NSE_FNO'].items()]}
 
 
 def stamp(s):
@@ -184,10 +277,9 @@ def oi_change(data, end):
 
 
 def scan(api, contracts, sectors, end):
-    global STATE
     base = dict(asof=end.strftime('%H:%M'), expires=(end+STEP).timestamp()*1000,
                 total=len(contracts), rows=[], checked=0, errors=0)
-    STATE = dict(base,status='Checking Nifty 50')
+    publish(api,**base,status='Checking Nifty 50')
     _, idx = candles(api.history('99926000',end,index=True),end)
     benchmark = idx[-1][4]/idx[0][1]-1
     groups = defaultdict(dict)
@@ -208,7 +300,7 @@ def scan(api, contracts, sectors, end):
             base['checked'] += 1
         except Exception:
             base['errors'] += 1
-        STATE = dict(base,status='Scanning futures')
+        publish(api,**base,status='Scanning futures')
         if base['errors']>=8 and not base['checked']:
             raise ValueError()
     picks = {'LONG': [], 'SHORT': []}
@@ -250,26 +342,24 @@ def scan(api, contracts, sectors, end):
             pass  # The optional book is independent of the candle-based ranking.
     if now()>=end+STEP:
         raise TimeoutError()
-    STATE = dict(base,market=market,sectors=[(k,sectors[k]) for k,_ in market if k in sectors],
+    publish(api,**dict(base,rows=rows),market=market,sectors=[(k,sectors[k]) for k,_ in market if k in sectors],
                  status='Watchlist' if rows else ('Incomplete data' if base['errors']
-                 else 'No matching setup'),rows=rows, mapped=len(contracts.keys() & sectors.keys()))
+                 else 'No matching setup'), mapped=len(contracts.keys() & sectors.keys()))
 
 
 def run(api):
-    global STATE
     previous = None
     loaded = None
-    while True:
+    while not api.stopped.is_set():
         t = now()
         end = t.replace(minute=t.minute//5*5,second=0,microsecond=0)
         if t.weekday()>=5 or not 575<=end.hour*60+end.minute<900:
-            STATE = dict(status='Outside scan hours · 09:35–15:00 IST', rows=[])
+            publish(api,status='Outside scan hours · 09:35–15:00 IST', rows=[])
         elif end!=previous and (t-end).total_seconds()>=6:
             previous = end
             try:
                 if loaded!=t.date():
-                    with build_opener().open(MASTER, timeout=25) as f:
-                        contracts = instruments(json.load(f),t.date())
+                    contracts = api.contracts(t.date())
                     with build_opener().open(Request(SECTORS, headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as f:
                         sectors = {x['Symbol']:x['Industry'] for x in csv.DictReader(
                             io.TextIOWrapper(f,encoding='utf-8-sig')) if x['Industry'].strip()}
@@ -278,22 +368,66 @@ def run(api):
                     loaded = t.date()
                 scan(api, contracts, sectors, end)
             except Exception:
-                STATE = dict(status='Data unavailable · check session, sources or holiday',rows=[])
-        time.sleep(2)
+                if api.stopped.is_set():
+                    return
+                publish(api,status='Data unavailable · check session, sources or holiday',rows=[])
+        api.stopped.wait(2)
+
+
+def session():
+    with LOCK:
+        return dict(STATE,broker=ACTIVE.name if ACTIVE else None)
+
+
+def switch(api):
+    global ACTIVE, STATE
+    with LOCK:
+        if ACTIVE:
+            ACTIVE.stopped.set()
+        ACTIVE = api
+        STATE = dict(status='Preparing instruments' if api else 'Choose Angel One or Dhan to connect',rows=[])
+        if api:
+            threading.Thread(target=run,args=(api,),daemon=True).start()
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if (self.headers.get('Host')!=SITE or self.headers.get('Origin')!='http://'+SITE
+                or self.headers.get('Content-Type')!='application/json'
+                or self.path not in ('/connect','/disconnect')):
+            return self.send_error(403)
+        try:
+            size = int(self.headers.get('Content-Length','0'))
+            if not 0<size<=8192:
+                raise ValueError()
+            payload = json.loads(self.rfile.read(size))
+            if self.path=='/disconnect':
+                switch(None)
+            else:
+                cls = {'angel':Broker,'dhan':Dhan}[payload['broker']]
+                if any(not isinstance(v,str) or not v.strip() or '\n' in v or '\r' in v
+                       for v in payload.values()):
+                    raise ValueError()
+                switch(cls(payload))
+            code = 204
+        except Exception:
+            code = 400
+        self.send_response(code)
+        self.send_header('Cache-Control','no-store')
+        self.end_headers()
+
+
     def do_GET(self):
         if self.headers.get('Host')!=SITE or self.path not in ('/','/snapshot'):
             return self.send_error(404)
         snapshot = self.path=='/snapshot'
-        body = json.dumps(STATE,allow_nan=False).encode() if snapshot else Path(
+        body = json.dumps(session(),allow_nan=False).encode() if snapshot else Path(
             __file__).with_name('scanner.html').read_bytes()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json' if snapshot else 'text/html; charset=utf-8')
         self.send_header('Cache-Control','no-store')
         self.send_header('Cross-Origin-Resource-Policy','same-origin')
-        self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
+        self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; connect-src 'self'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -303,11 +437,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__=='__main__':
     with ThreadingHTTPServer(('127.0.0.1',8765),Handler) as server:
-        try:
-            broker = Broker()
-        except Exception:
-            raise SystemExit('Login failed. Check network, SmartAPI app access, IP, PIN and current TOTP.')
-        threading.Thread(target=run,args=(broker,),daemon=True).start()
         print('Open http://'+SITE+' · Ctrl+C to stop')
         webbrowser.open('http://'+SITE)
         server.serve_forever()

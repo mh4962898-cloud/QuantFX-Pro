@@ -101,7 +101,7 @@ a{color:#77e9c5}nav{max-width:100%}nav button{flex-shrink:0}
 @media(max-width:760px){.ranked{order:-1}#connect{font-size:12px;padding:8px}nav{border-radius:12px}}
 </style>
 <header><div class="brand"><span class="logo"><i></i><i></i><i></i></span>QuantFX-Pro</div>
-<nav id="nav"></nav><button id="connect" class="primary push">Data sources</button></header>
+<nav id="nav"></nav><button id="connect" class="primary push">Broker login</button></header>
 <main>
 <div class="tools"><h1 id="heading">Market board</h1><span class="demo" id="source"></span><span id="market" class="muted">NSE · 5 min</span>
 <label class="push muted">TP / risk <select id="rr"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></label>
@@ -112,10 +112,14 @@ a{color:#77e9c5}nav{max-width:100%}nav button{flex-shrink:0}
 <p>Longs must rise and beat Nifty from the open. Shorts must fall and lag Nifty. The mean of at least two other industry futures must agree. Two of three moves including the last must agree, with at least 60% net progress and matching directional movement. The strongest relative volumes rank first, up to three on each side. No automatic entry or exit. No orders.</p>
 <a href="https://github.com/mh4962898-cloud/QuantFX-Pro/blob/main/SCANNER.md" target="_blank" rel="noopener">Setup &amp; data format ↗</a> <a href="https://mh4962898-cloud.github.io/QuantFX-Pro/research.html">XAUUSD lab</a> <a href="https://mh4962898-cloud.github.io/QuantFX-Pro/forex.html">EMA lab</a>
 </details></main>
-<dialog id="modal"><button id="close" class="outline" style="float:right">Close</button><h2>Data sources</h2>
-<p>Public charts open on Google Finance or TradingView. The chart feed does not supply the scanner.</p>
-<p>Live selection requires your local Angel One scanner. Never enter broker credentials here.</p>
-<a href="https://github.com/mh4962898-cloud/QuantFX-Pro/blob/main/SCANNER.md" target="_blank" rel="noopener">Angel One setup ↗</a>
+<dialog id="modal"><button id="close" class="outline" style="float:right">Close</button><h2>Broker login</h2>
+<p class="muted">Official broker websites · opens a new tab</p>
+<div class="row"><a class="outline" target="_blank" rel="noopener noreferrer" href="https://www.angelone.in/login/">Angel One ↗</a><a class="outline" target="_blank" rel="noopener noreferrer" href="https://web.dhan.co/">Dhan ↗</a></div>
+<p>ब्रोकर लॉगिन आणि स्कॅनर कनेक्शन वेगळे आहेत.</p>
+<div id="startLocal"><h2>Connect the scanner</h2><p>PC वर QuantFX-Pro डाउनलोड करून <code>python scanner.py</code> चालव. उघडलेल्या स्थानिक पेजवर Broker login निवड. API माहिती फक्त तिथेच भर.</p>
+<div class="row"><a class="primary" href="https://github.com/mh4962898-cloud/QuantFX-Pro/archive/refs/heads/main.zip">Download ZIP</a><a class="outline" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">Open local scanner ↗</a></div></div>
+<div id="localPanel" hidden><h2>Connect market data</h2><p class="row"><button class="primary" id="angelLocal">Angel One API</button><button class="primary" id="dhanLocal">Dhan API</button><button id="disconnect" class="outline" hidden>Disconnect</button></p><div id="localForm"></div><p role="status" id="authStatus"></p></div>
+<a href="https://github.com/mh4962898-cloud/QuantFX-Pro/blob/main/SCANNER.md" target="_blank" rel="noopener">Setup guide ↗</a>
 <div id="offline"><hr><p>Scan a historical 5-minute CSV on this device. Include NIFTY and stock futures with industry, volume and OI.</p>
 <label>Cutoff IST<input id="when" type="datetime-local" step="300"></label><input type="file" id="csv" accept=".csv">
 <button class="primary" id="import">Scan CSV</button> <button id="example" class="outline">Demo layout</button>
@@ -174,7 +178,7 @@ function saveData(key,value){
  catch{$('notice').textContent='Browser storage unavailable. Export results before closing.'}
 }
 function chartKey(r){
- return [data.demo?'demo':local?'angel':'csv',r.symbol,r.expiry||'',r.bars[0]?.t].join('/')
+ return [data.demo?'demo':local?brokerName:'csv',r.symbol,r.expiry||'',r.bars[0]?.t].join('/')
 }
 function viewState(r){
  const key=chartKey(r)
@@ -494,7 +498,7 @@ function archive(){
   const key=chartKey(r)+'/'+reward+'/'+(r.change>0?'long':'short')
   const manual=viewState(r).items.filter(item=>item.kind!=='Rectangle'&&item.rr===reward&&item.a[0]>=-.5&&item.a[0]<r.bars.length-.5)
   const custom=manual.map(item=>testPlan(r,[Math.round(item.a[0]),null],reward,item))
-  records[key]={symbol:r.symbol,demo:!!data.demo,reward,day:!data.demo?new Date(r.bars[0].t*1000).toISOString().slice(0,10):'Demo',trades:custom.filter(Boolean),source:local?"Angel snapshots":"CSV snapshots",cutoff:cutoffIST}
+  records[key]={symbol:r.symbol,demo:!!data.demo,reward,day:!data.demo?new Date(r.bars[0].t*1000).toISOString().slice(0,10):'Demo',trades:custom.filter(Boolean),source:local?brokerName+" snapshots":"CSV snapshots",cutoff:cutoffIST}
  }
  }
  saveData('quantfx-manual-v1',records)
@@ -585,9 +589,9 @@ function barsReport(title,rows,key,sort=false){
 const filters={period:'All dates',side:'All sides',rule:'All setups',day:'',query:''}
 function backtest(){
  const reward=Number($('rr').value)
- const records=Object.values(storage('quantfx-manual-v1',{})).filter(r=>r.reward===reward)
- const modes=['Angel snapshots','CSV snapshots','Demo session']
- if(!filters.source)filters.source=data.demo?'Demo session':local?'Angel snapshots':'CSV snapshots'
+ const records=Object.values(storage('quantfx-manual-v1',{})).map(r=>r.source==='Angel snapshots'?{...r,source:'Angel One snapshots'}:r).filter(r=>r.reward===reward)
+ const modes=['Angel One snapshots','Dhan snapshots','CSV snapshots','Demo session']
+ if(!filters.source)filters.source=data.demo?'Demo session':local?brokerName+' snapshots':'CSV snapshots'
  if(!modes.includes(filters.source))filters.source=modes[0]
  const select=(key,options)=>'<select id="'+key+'" aria-label="'+key+'">'+options.map(n=>'<option '+(filters[key]===n?'selected':'')+'>'+n+'</option>').join('')+'</select>'
  $('view').innerHTML='<div class="analytics"><div class="row" id="filters">'+select('sourceChoice',modes)+select('period',['All dates','Last 30 days','Last 90 days','This year'])+select('side',['All sides','Long','Short'])+'<button id="export" class="outline push">Export CSV</button></div><div id="report" class="analytics"></div></div>'
@@ -748,7 +752,7 @@ function publicChart(name){
  symbol=name;page=7;render()
 }
 function marketChart(){
- $('source').textContent='Public charts · no Angel One'
+ $('source').textContent='Public charts · no broker required'
  $('market').textContent='NSE · cash & indices'
  $('view').innerHTML=`
  <section class="card pad">
@@ -781,8 +785,8 @@ function marketChart(){
  $('interval').onchange=e=>{tf=e.target.value;if(update())publicChart($('ticker').value.trim().toUpperCase())}
  $('lookup').onsubmit=e=>{e.preventDefault();if(!update())return
   $('notice').textContent='';publicChart($('ticker').value.trim().toUpperCase())}
- $('feed').textContent=local?'Scanner status':'Scan CSV / Angel One setup'
- $('feed').onclick=()=>{if(local){page=5;render()}else $('modal').showModal()}
+ $('feed').textContent=local?'Broker login':'Angel One / Dhan / CSV'
+ $('feed').onclick=()=>$('modal').showModal()
  $('showFlow').textContent=data.market.length||local?'View sector flow':'Preview synthetic demo'
  $('showFlow').onclick=()=>{if(!local&&!data.market.length)$('example').click();else{page=5;render()}}
 }
@@ -859,6 +863,42 @@ function install(s){
  $('notice').textContent=''
  if([0,1,2,5].includes(page))render()
 }
+let brokerName='',generation=0
+function chooseBroker(key){
+ if(!local)return
+ const fields=key==='angel'?[['client','Client ID'],['ip','Public IPv4'],['key','SmartAPI key'],['pin','PIN'],['totp','Current TOTP']]:[['client','Dhan client ID'],['token','DhanHQ access token']]
+ $('localForm').innerHTML='<form autocomplete="off" id="authForm"><h2>'+(key==='angel'?'Angel One':'Dhan')+' · local session</h2><p>Market data only · no orders</p>'+fields.map(([id,label])=>'<label>'+label+'<input required autocomplete="off" name="'+id+'" type="'+(['client','ip'].includes(id)?'text':'password')+'"></label>').join('')+'<button class="primary">Connect scanner</button></form>'
+ $('authForm').onsubmit=e=>{
+  e.preventDefault()
+  const body=Object.fromEntries(new FormData(e.target))
+  e.target.reset()
+  sessionAction('connect',{broker:key,...body})
+ }
+}
+async function sessionAction(action,payload){
+ if(!local)return
+ $('localForm').replaceChildren()
+ $('authStatus').textContent='Please wait…'
+ $('angelLocal').disabled=$('dhanLocal').disabled=$('disconnect').disabled=true
+ try{
+  const response=await fetch('/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store'})
+  if(!response.ok)throw Error()
+  generation++;last=''
+  brokerName=action==='disconnect'?'':payload.broker==='angel'?'Angel One':'Dhan'
+  $('authStatus').textContent=brokerName?brokerName+' connected':'Local session disconnected'
+  $('disconnect').hidden=!brokerName
+  $('connect').textContent=brokerName||'Broker login'
+  page=5;install({rows:[],label:brokerName?'Preparing scan…':'Select broker'})
+  if(brokerName)$('modal').close()
+ }catch{$('authStatus').textContent='Request failed. Check your local server, API access and credentials.'}
+ finally{$('angelLocal').disabled=$('dhanLocal').disabled=$('disconnect').disabled=false}
+}
+$('localPanel').hidden=!local
+$('startLocal').hidden=local
+$('angelLocal').onclick=()=>chooseBroker('angel')
+$('dhanLocal').onclick=()=>chooseBroker('dhan')
+$('disconnect').onclick=()=>sessionAction('disconnect',{})
+$('modal').onclose=()=>{$('localForm').replaceChildren();$('authStatus').textContent=''}
 $('connect').onclick=()=>$('modal').showModal()
 $('close').onclick=()=>$('modal').close()
 $('offline').hidden=local
@@ -878,12 +918,17 @@ $('rr').onchange=()=>{archive();render()}
 window.onresize=()=>{if(page===0)draw();if([2,5,4].includes(page))render()}
 let last=''
 async function poll(){
+ const version=generation
  try{
   const res=await fetch('/snapshot',{cache:'no-store',signal:AbortSignal.timeout(4000)})
   if(!res.ok)throw Error()
   const s=await res.json()
+  if(version!==generation){setTimeout(poll,4000);return}
+  brokerName=s.broker||''
+  $('disconnect').hidden=!brokerName
+  $('connect').textContent=brokerName||'Broker login'
   if(s.expires<=Date.now())throw Error()
-  const key=[s.status,s.expires,s.errors].join('/')
+  const key=[brokerName,s.status,s.expires,s.errors].join('/')
   const summary=s.total?' · '+s.asof+' IST · '+s.checked+'/'+s.total+' checked · '+s.errors+' errors':''
   if(key!==last){install({...s,label:s.status+summary});last=key}
   else if(!data.market.length&&[0,1,2,5].includes(page))$('source').textContent=s.status+summary

@@ -4,9 +4,9 @@ Open-source research tools for Forex backtesting and Indian stock futures screen
 
 ## NSE futures scanner
 
-[Angel One setup and methodology](SCANNER.md) · [QuantFX-Pro FlowDesk](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html)
+[Angel One and Dhan setup and methodology](SCANNER.md) · [QuantFX-Pro FlowDesk](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html)
 
-Run the local Python scanner for a read-only watchlist of up to three long and three short near-month stock futures. The website links to Google Finance and TradingView charts and can screen your own historical CSV. Only the optional layout demo uses fictional data. Broker connectivity and trading performance have not been verified.
+Run the local Python scanner with Angel One or Dhan for a read-only watchlist of up to three long and three short near-month stock futures. The website links to Google Finance and TradingView charts and can screen your own historical CSV. Only the optional layout demo uses fictional data. Broker connectivity and trading performance have not been verified.
 
 ## Forex backtester
 
