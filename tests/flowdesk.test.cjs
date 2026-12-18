@@ -43,7 +43,7 @@ test('public startup, symbol switch, demo, workspace and empty local startup',()
    children:[],value:'',parentElement:{},textContent:'',classList:{toggle(){}},style:{},
    append(x){this.children.push(x)},querySelector:()=>element(),close(){}}}
   const getElementById=id=>nodes[id]??=element()
-  const c={URLSearchParams,document:{createElement:element,getElementById,querySelectorAll:()=>[]},
+  const c={URLSearchParams,document:{createElement:element,getElementById,querySelector:()=>element(),querySelectorAll:()=>[]},
    location:{origin},window:{},setInterval(){},setTimeout(){},Option:function(){},
    cancelAnimationFrame(){},matchMedia:()=>({matches:true}),devicePixelRatio:1,performance,
    localStorage:{getItem(){return null},setItem(){}}}
@@ -102,4 +102,33 @@ test('published copy source is byte-identical to the standalone selection script
  assert.equal(html.split('id="pineSource">')[1].split('</script>')[0],pine)
  assert.doesNotMatch(pine,/strategy\.|lookahead_on/)
  assert.equal(pine.match(/^plot\(/gm).length,8)
+})
+
+test('historical session renders real-bar view, flow and historical symbol routing without picks',()=>{
+ const nodes={}
+ const ctx=new Proxy({},{get:()=>()=>{}})
+ function element(){return {clientWidth:500,clientHeight:340,getContext:()=>ctx,
+  children:[],value:'',parentElement:{},textContent:'',classList:{toggle(){}},style:{},
+  append(x){this.children.push(x)},querySelector:()=>element()}}
+ const getElementById=id=>nodes[id]??=element()
+ const barCanvas=element()
+ barCanvas.dataset={id:0}
+ const c={URLSearchParams,document:{createElement:element,getElementById,querySelector:()=>element(),
+  querySelectorAll:q=>q==='.plot'&&nodes.view.innerHTML.includes('pickHistory')?[barCanvas]:[]},
+  location:{origin:'https://example.org'},window:{},setInterval(){},Option:function(){},
+  cancelAnimationFrame(){},matchMedia:()=>({matches:true}),devicePixelRatio:1,performance,
+  localStorage:{getItem(){return null},setItem(){}}}
+ vm.runInNewContext(code,c)
+ const bars=Array.from({length:75},(_,i)=>[13500+i*300,100,102,99,101,5])
+ c.install({historical:true,day:'2026-12-17',label:'Historical',rows:[],market:[['SBIN',1]],
+  sectors:[['SBIN','Banks']],charts:[{symbol:'NIFTY',bars,change:1},{symbol:'SBIN',bars,change:1,expiry:'2026-12-29'}]})
+ assert.match(nodes.view.innerHTML,/75 bars/)
+ assert.doesNotMatch(nodes.view.innerHTML,/Long buildup/)
+ nodes.toFlow.onclick()
+ assert.match(nodes.view.innerHTML,/Historical moves/)
+ barCanvas.dataset.id=1
+ c.openStock('SBIN')
+ assert.equal(nodes.pickHistory.value,'SBIN')
+ c.install({status:'Scanning',label:'Scanning',rows:[],market:[]})
+ assert.doesNotMatch(nodes.view.innerHTML,/pickHistory/)
 })
