@@ -17,13 +17,13 @@ section+section{margin:0;padding-bottom:0}summary{cursor:pointer}footer{margin:2
 <main>
 <header><b><i>◩</i> QuantFX Pro</b><span id="mode">DEMO · OFFLINE</span></header>
 <h1>Futures watchlist</h1>
-<p>NSE stock futures &nbsp; / &nbsp; 5 min &nbsp; / &nbsp; Top 3 by relative volume</p>
+<p>NSE stock futures &nbsp; / &nbsp; 5 min &nbsp; / &nbsp; Top 3 long &amp; top 3 short</p>
 <aside id="notice">नमुना डेटा · हे लाइव्ह सिग्नल नाहीत. &nbsp; <a href="https://github.com/mh4962898-cloud/QuantFX-Pro/blob/main/SCANNER.md">Angel One setup ↗</a></aside>
 <div class="flex"><div id="status"></div><small id="coverage"></small></div>
 <div id="cards"></div>
 <details><summary>How stocks qualify</summary>
-<p>A completed candle must close beyond the 09:15–09:30 range, cross the boundary from inside or the opposite side, agree with VWAP and candle direction, and have at least twice the previous 20 bars’ average volume. Nifty and the mean move of at least two industry peers must agree. Futures OI must rise.</p>
-<p>Entry is a hypothetical trigger one tick beyond the breakout candle, with a stop one tick beyond the opposite end and a 3R target. No retest or fill tracking. Skip triggers already crossed. Levels expire at the next five-minute boundary. Exit plan by 15:00 IST.</p></details>
+<p>A completed candle must close beyond the 09:15–09:30 range, cross the boundary from inside or the opposite side, agree with VWAP and candle direction, and have at least twice the previous 20 bars’ average volume. Longs must rise and outperform Nifty since the open. Shorts must fall and underperform it. At least two other industry peers must be available and their mean move must agree with the direction. Futures OI must rise.</p>
+<p>Each side ranks separately by relative volume. A side can have fewer than three names.</p></details>
 <footer>Research only · No orders · Futures levels, not option premiums. Scanning takes time and may miss moves. Costs and slippage excluded.</footer>
 </main>
 <script>
@@ -37,14 +37,18 @@ function show(s){
  el('coverage').textContent=s.total?[s.asof+' IST',s.checked+'/'+s.total+' checked',s.errors+' errors',s.mapped==null?'':s.mapped+' sector tags'].filter(Boolean).join(' · '):'';
  const list=el('cards');list.replaceChildren();
  if(stale)return;
- for(const r of s.rows){
-  const card=add(list,'article',''),head=add(card,'div','','flex');
-  add(head,'strong',r.name);add(head,'span',r.side,r.side==='SHORT'?'short':'');
-  add(card,'small',r.sector+' · '+r.expiry);
-  for(const group of [[['Entry',r.entry],['Stop',r.stop],['Target',r.target]],[['Rel volume',r.rv+'×'],['OI · 5 min','+'+r.oi+'%'],['VWAP',r.vwap]]]){
-   const row=add(card,'section','');
-   for(const [k,v] of group){const col=add(row,'div','');add(col,'small',k);add(col,'div',v)}
-  }
+ if(!s.rows.length)return;
+ for(const side of ['LONG','SHORT']){
+  const card=add(list,'article','');
+  add(card,'span',side,side==='SHORT'?'short':'');
+  const picks=s.rows.filter(r=>r.side===side).slice(0,3);
+  if(!picks.length)add(card,'p','No confirmed matches');
+  picks.forEach((r,i)=>{
+   const line=add(card,'div','','flex');
+   line.style.cssText='padding:16px 0;border-bottom:1px solid #294046';
+   add(line,'strong',(i+1)+'. '+r.name);
+   add(line,'small',r.expiry);
+  });
  }
 }
 if(location.origin==='http://127.0.0.1:8765'){
@@ -61,9 +65,7 @@ if(location.origin==='http://127.0.0.1:8765'){
  }
  setInterval(()=>{if(last?.expires<=Date.now())show(last)},500);poll();
 }else{
- show({status:'Example · fictional contracts',rows:[
- {name:'DEMO A',sector:'Banking',expiry:'Sample',side:'LONG',rv:3.4,oi:1.2,vwap:496,entry:501,stop:498,target:510},
- {name:'DEMO B',sector:'Technology',expiry:'Sample',side:'SHORT',rv:2.8,oi:0.8,vwap:812,entry:805,stop:810,target:790},
- {name:'DEMO C',sector:'Metals',expiry:'Sample',side:'LONG',rv:2.1,oi:0.4,vwap:216,entry:220,stop:218,target:226}]});
+ show({status:'Example · fictional contracts',rows:
+  Array.from('ABCDEF',(x,i)=>({name:'DEMO '+x,side:i<3?'LONG':'SHORT',expiry:'Sample'}))});
 }
 </script></html>
