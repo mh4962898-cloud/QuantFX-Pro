@@ -109,7 +109,7 @@ def candles(data, end):
     return bars, day
 
 
-def signal(bars, day, tick, trend):
+def signal(bars, day, tick, benchmark):
     if len(bars)<21 or len(day)<4 or not tick>0:
         return
     avg = mean(b[5] for b in bars[-21:-1])
@@ -118,16 +118,14 @@ def signal(bars, day, tick, trend):
     vwap = sum(mean(b[2:5])*b[5] for b in day)/sum(b[5] for b in day)
     _,o,h,l,c,v = day[-1]
     high, low = max(x[2] for x in day[:3]), min(x[3] for x in day[:3])
-    if trend>0 and c>max(high,vwap,o) and day[-2][4]<=high:
-        d, entry, stop = 1, h+tick, l-tick
-    elif trend<0 and c<min(low,vwap,o) and day[-2][4]>=low:
-        d, entry, stop = -1, l-tick, h+tick
+    move = c/day[0][1]-1
+    if move>max(0,benchmark) and c>max(high,vwap,o) and day[-2][4]<=high:
+        side = 'LONG'
+    elif move<min(0,benchmark) and c<min(low,vwap,o) and day[-2][4]>=low:
+        side = 'SHORT'
     else:
         return
-    return dict(side='LONG' if d==1 else 'SHORT', entry=round(entry,4),
-                stop=round(stop,4), target=round(entry+3*(entry-stop),4),
-                rv=round(v/avg,2), vwap=round(vwap,2))
-
+    return dict(side=side, rv=v/avg)
 
 def oi_change(data, end):
     values = {stamp(x['time']):float(x['oi']) for x in data}
@@ -142,7 +140,7 @@ def scan(api, contracts, sectors, end):
                 total=len(contracts), rows=[], checked=0, errors=0)
     STATE = dict(base,status='Checking Nifty 50')
     _, idx = candles(api.history('99926000',end,index=True),end)
-    trend = idx[-1][4]-idx[0][1]
+    benchmark = idx[-1][4]/idx[0][1]-1
     groups = defaultdict(dict)
     candidates = []
     for name,(expiry,token,tick) in contracts.items():
@@ -153,7 +151,7 @@ def scan(api, contracts, sectors, end):
             sector = sectors.get(name)
             if sector:
                 groups[sector][name] = day[-1][4]/day[0][1]-1
-            item = signal(bars,day,tick,trend)
+            item = signal(bars,day,tick,benchmark)
             if sector and item:
                 candidates.append(dict(item,name=name,sector=sector,expiry=str(expiry)))
             base['checked'] += 1
@@ -162,12 +160,16 @@ def scan(api, contracts, sectors, end):
         STATE = dict(base,status='Scanning futures')
         if base['errors']>=8 and not base['checked']:
             raise ValueError()
-    rows = []
+    picks = {'LONG': [], 'SHORT': []}
     for item in sorted(candidates,key=lambda x:-x['rv']):
         if now()>=end+STEP:
             raise TimeoutError()
+        bucket = picks[item['side']]
+        if len(bucket) >= 3:
+            continue
+        direction = 1 if item['side']=='LONG' else -1
         peers = [r for k,r in groups[item['sector']].items() if k!=item['name']]
-        if len(peers)<2 or mean(peers)*trend<=0:
+        if len(peers)<2 or mean(peers)*direction<=0:
             continue
         try:
             change = oi_change(api.history(contracts[item['name']][1],end,oi=True),end)
@@ -175,11 +177,12 @@ def scan(api, contracts, sectors, end):
             base['errors'] += 1
             continue
         if change is not None:
-            rows.append(dict(item,oi=change))
-        if len(rows)==3:
+            bucket.append(dict(name=item['name'],side=item['side'],expiry=item['expiry']))
+        if all(len(group)==3 for group in picks.values()):
             break
     if now()>=end+STEP:
         raise TimeoutError()
+    rows = picks['LONG'] + picks['SHORT']
     STATE = dict(base,status='Watchlist' if rows else ('Incomplete data' if base['errors']
                  else 'No matching setup'),rows=rows, mapped=len(contracts.keys() & sectors.keys()))
 
