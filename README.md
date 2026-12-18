@@ -1,6 +1,6 @@
-# QuantFX-Pro 1.1.1
+# QuantFX-Pro 1.1.2
 
-**[Stock selection](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.1.1)** · [TradingView Pine](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.1.1&tab=pine) · [Pine source](QuantFX-Pro.pine) · [Setup and rules](SCANNER.md)
+**[Stock selection](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.1.2)** · [TradingView Pine](https://mh4962898-cloud.github.io/QuantFX-Pro/scanner.html?v=1.1.2&tab=pine) · [Pine source](QuantFX-Pro.pine) · [Setup and rules](SCANNER.md)
 
 After hours, the local broker scanner loads the last complete 09:15–15:30 IST session for Sector Flow and candlestick review. Historical moves are kept separate from live selections. Download the latest ZIP, restart the local scanner and reconnect to upgrade.
 
