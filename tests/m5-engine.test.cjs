@@ -49,3 +49,22 @@ test('flat prices cannot meet performance thresholds',()=>{
  assert.equal(r.final.trades,0);assert.equal(r.meets,false);
  assert.equal(r.holdoutStart,new Date(bars[1600].t).toISOString());
 });
+
+for (const direction of [1, -1]) {
+ const side = direction === 1 ? 'LONG' : 'SHORT';
+ test(side + ' fills an adverse gap at the open and charges both sides', () => {
+  const b = bars.slice(0, 204);
+  const open = 100 - direction * 4;
+  b[203] = {...b[203], o:open, h:open+1, l:open-1, c:open};
+  const f = b.map(() => ({f:2, s:2, trend:100-direction, atr:2, adx:40}));
+  f[201] = {...f[201], f:2+direction};
+  const trades = simulate(b, f, 201, b.length, {adx:25, stop:1, rr:2}, cost);
+  assert.equal(trades.length, 1);
+  const trade = trades[0];
+  assert.equal(trade.side, side);
+  assert.equal(trade.reason, 'STOP GAP');
+  assert.equal(trade.exit, open);
+  assert.equal(trade.exitTime, new Date(b[203].t).toISOString());
+  assert.ok(Math.abs(trade.r - (-4.37 / 2 * cost.risk)) < 1e-12);
+ });
+}
