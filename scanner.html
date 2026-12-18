@@ -850,7 +850,7 @@ function render(){
  if(page===6)gallery()
  if(page===1){
   v.innerHTML='<p>Confirmed futures · latest completed candle vs prior 20 · depth where available</p><div class="book">'+data.rows.map(r=>'<article class="card pad"><h2>'+escapeText(r.symbol)+'</h2><p>'+r.buildup+' · OI '+signed(r.oi)+'</p><b>'+fmt(r.ratio)+'× RVOL</b><div class="meter up" style="width:'+Math.min(100,20*r.ratio)+'%"></div><p>Volume '+r.bars.at(-1).v.toLocaleString()+' · ADX '+fmt(r.adx)+'</p>'+(r.depth?'<small>Top five · bid '+r.depth[0]+' / ask '+r.depth[1]+' · quote at scan completion</small>':'<small>Depth unavailable</small>')+'</article>').join('')+'</div>'
-  if(!data.rows.length)v.textContent='No qualifying futures'
+  if(!data.rows.length)v.textContent=data.paused?'Nifty unavailable · picks paused':'No qualifying futures'
  }
  if(page===2){
   v.innerHTML=breadth()+'<section class="card pad" style="margin-top:16px"><h2>Change from session open</h2><canvas id="dots" style="width:100%;height:270px"></canvas><div id="point">Select a dot to see its stock.</div></section><input placeholder="Search F&O symbols" id="find"><div id="symbols" class="book"></div>'
@@ -1061,7 +1061,7 @@ function rankedView(model){
   const tone=d===1?'up':'down'
   return '<article class="card picklist"><div class="split head"><h2 class="'+tone+'">'+(d===1?'↗ Long':'↘ Short')+'</h2><small>'+rows.length+' / 3</small></div>'+
   (rows.length?rows.map((r,i)=>'<button class="scanrow" data-chart="'+escapeText(r.symbol)+'"><span class="split"><b>'+String(i+1).padStart(2,'0')+'　'+escapeText(r.symbol)+'</b><strong class="'+tone+'">'+signed(r.change)+'</strong></span><small>'+escapeText(r.sector||sectorMap.get(r.symbol)||'Sample')+'</small><span class="split values"><span>RVOL '+fmt(r.ratio)+'×</span><span>OI '+signed(r.oi)+'</span><span>ADX '+fmt(r.adx)+'</span></span></button>').join(''):
-  '<div class="empty">'+(model.count||model.market?.length?'No confirmed '+(d===1?'long':'short')+' setups':'Waiting for a scan')+'</div>')+'</article>'
+  '<div class="empty">'+(model.paused?'Nifty unavailable · picks paused':model.count||model.market?.length?'No confirmed '+(d===1?'long':'short')+' setups':'Waiting for a scan')+'</div>')+'</article>'
  }).join('')
  return '<section class="statsgrid">'+cols+'</section>'
 }
@@ -1072,9 +1072,9 @@ function selections(){
  const model=snapshot||data, has=!!(snapshot||data.market.length)
  $('source').textContent=model.label
  $('view').innerHTML=`
- <section class="card launch hero"><div class="kicker">QuantFX-Pro &nbsp; / &nbsp; FlowDesk 1.1.0</div>
+ <section class="card launch hero"><div class="kicker">QuantFX-Pro &nbsp; / &nbsp; FlowDesk 1.1.1</div>
  <h2>Futures watchlist</h2>
- <p>${has?'Ranked by relative volume · change since open · select a stock for charts':'५ मिनिटांच्या पूर्ण कँडल्सवर निवड · प्रत्येक बाजूला जास्तीत जास्त ३ स्टॉक्स'}</p>
+ <p>${model.paused?'Nifty डेटा अपूर्ण आहे. उपलब्ध फ्युचर्ससाठी Sector Flow उघडा.':has?'Ranked by relative volume · change since open · select a stock for charts':'५ मिनिटांच्या पूर्ण कँडल्सवर निवड · प्रत्येक बाजूला जास्तीत जास्त ३ स्टॉक्स'}</p>
  <div class="row"><button class="primary" id="pineGo">TradingView Pine</button><button class="outline" id="sourcesGo">${local?'Broker login':'Broker login / CSV'}</button><button class="outline" id="chartsGo">Market chart ↗</button></div></section>
  ${snapshot?'<p id="coverage"></p><button id="clearSnapshot" class="outline">Clear imported scan</button>':''}
  ${rankedView(model)}
@@ -1189,7 +1189,7 @@ async function poll(){
   $('disconnect').hidden=!brokerName
   $('connect').textContent=brokerName||'Broker login'
   if(s.expires<=Date.now())throw Error()
-  const key=[brokerName,s.status,s.expires,s.errors,s.historical?s.revision:''].join('/')
+  const key=[brokerName,s.status,s.expires,s.errors,s.historical?s.revision:s.paused?s.market.length:''].join('/')
   const summary=s.total?(s.historical?' · ':' · '+s.asof+' IST · ')+s.checked+'/'+s.total+' checked · '+s.errors+' errors':''
   if(key!==last){install({...s,label:s.status+summary});last=key}
   else if(!data.market.length&&!snapshot&&[0,1,2,5,8].includes(page))$('source').textContent=s.status+summary
