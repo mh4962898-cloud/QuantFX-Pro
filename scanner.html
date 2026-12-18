@@ -89,7 +89,10 @@ dialog{max-height:88vh}.actions{background:#ffffff04}.actions button{border-radi
 #modal input{border-radius:9px}#filters select{max-width:180px}.focus .plot{height:66vh}.focus{grid-column:1/-1}
 @media(max-width:1180px){.terminal{grid-template-columns:1fr 1fr;height:auto;max-height:none}.ranked{grid-column:1/-1;grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,125px);grid-auto-flow:column}.mosaic{min-height:325px}.scores{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:760px){.terminal,.statsgrid{display:flex;flex-direction:column}.riverbox{height:380px;flex:none}#network{height:auto}.ranked{display:flex;flex-direction:column}.quote{min-height:108px}.scores{grid-template-columns:repeat(2,1fr)}.analytics .card{padding:12px}.mosaic{min-height:310px}.shelf{order:3}header{gap:7px}.mosaic button{padding:6px}.kicker{font-size:11px}.totals{font-size:14px}.quote strong{font-size:25px}.actions button{padding:8px}.histbar{grid-template-columns:90px 1fr 62px}.scores b{font-size:17px}}
-#tv{width:100%;height:clamp(455px,70dvh,900px);border:none;background:#0c121c;border-radius:16px}
+.launch{padding:clamp(20px,4vw,54px);margin-top:16px;background:radial-gradient(ellipse at 98% 0,#18555380,transparent 65%),linear-gradient(125deg,#102730,#0a151e);border-radius:16px;border:1px solid #b8eaff21}
+.launch h2{font-size:clamp(29px,5vw,66px);letter-spacing:-.045em;overflow-wrap:anywhere;margin:6px 0 18px}
+.launch .primary:hover{color:#061f19;background:#80ffda}
+.launch a{padding:14px 18px}.launch p{margin-bottom:0}
 #ticker{width:min(175px,100%);margin:0;text-transform:uppercase}
 #lookup,.quicklinks{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .quicklinks{margin:10px 0}.quicklinks button{background:#13242f}
@@ -110,7 +113,7 @@ a{color:#77e9c5}nav{max-width:100%}nav button{flex-shrink:0}
 <a href="https://github.com/mh4962898-cloud/QuantFX-Pro/blob/main/SCANNER.md" target="_blank" rel="noopener">Setup &amp; data format ↗</a> <a href="https://mh4962898-cloud.github.io/QuantFX-Pro/research.html">XAUUSD lab</a> <a href="https://mh4962898-cloud.github.io/QuantFX-Pro/forex.html">EMA lab</a>
 </details></main>
 <dialog id="modal"><button id="close" class="outline" style="float:right">Close</button><h2>Data sources</h2>
-<p>Public charts use TradingView. The chart feed does not supply the scanner.</p>
+<p>Public charts open on Google Finance or TradingView. The chart feed does not supply the scanner.</p>
 <p>Live selection requires your local Angel One scanner. Never enter broker credentials here.</p>
 <a href="https://github.com/mh4962898-cloud/QuantFX-Pro/blob/main/SCANNER.md" target="_blank" rel="noopener">Angel One setup ↗</a>
 <div id="offline"><hr><p>Scan a historical 5-minute CSV on this device. Include NIFTY and stock futures with industry, volume and OI.</p>
@@ -682,7 +685,7 @@ function draw(){
 function render(){
  if($('notice').textContent.startsWith('Chart saved'))$('notice').textContent=''
  $('source').textContent=data.label
- $('heading').textContent=tabs[page]
+ $('heading').textContent=tabs[page];$('market').textContent='NSE · 5 min'
  $('hover').hidden=true
  $('nav').innerHTML=[7,5,0,1,2,4,6,3].map(i=>'<button class="'+(page===i?'active':'')+'">'+tabs[i]+'</button>').join('')
  Array.from($('nav').children).forEach((b,i)=>b.onclick=()=>{page=[7,5,0,1,2,4,6,3][i];render()})
@@ -730,30 +733,58 @@ function render(){
  }
 }
 let symbol='NIFTY',tf='5'
+const query=new URLSearchParams(location.search)
+if(/^[A-Z0-9&_.-]{1,32}$/.test(query.get('symbol')||''))symbol=query.get('symbol')
+if(['1','5','15','60','D'].includes(query.get('interval')))tf=query.get('interval')
 const valid=x=>/^[A-Z0-9&_.-]{1,32}$/.test(x)
+
+function links(name){
+ const code=name==='NIFTY'?'NIFTY_50:INDEXNSE':name==='BANKNIFTY'?'NIFTY_BANK:INDEXNSE':name+':NSE'
+ return {google:'https://www.google.com/finance/quote/'+encodeURIComponent(code)+'?window=1D',
+ tv:'https://in.tradingview.com/chart/?symbol='+encodeURIComponent('NSE:'+name)+'&interval='+tf}
+}
 function publicChart(name){
  if(!valid(name))return
- if(local){window.open('https://in.tradingview.com/chart/?symbol='+encodeURIComponent('NSE:'+name)+'&interval='+tf,'_blank','noopener');return}
  symbol=name;page=7;render()
 }
 function marketChart(){
- $('source').textContent='TradingView · exchange delays possible'
- $('view').innerHTML='<section class="card pad"><form id="lookup"><label for="ticker" class="kicker">NSE</label><input id="ticker" list="universe" required maxlength="32" aria-label="NSE symbol"><datalist id="universe"></datalist><select id="interval" aria-label="Interval"><option value="1">1m</option><option value="5">5m</option><option value="15">15m</option><option value="60">1h</option><option value="D">1D</option></select><button class="primary">Show chart</button><a id="direct" class="outline push" target="_blank" rel="noopener">Open TradingView ↗</a></form><div class="quicklinks" id="quicklinks"></div><div id="frame"></div><p class="muted">Index or cash stock chart · check the exchange timestamp. If unavailable here, open TradingView above. This chart is independent of futures screening.</p></section>'
- $('ticker').value=symbol;$('interval').value=tf
+ $('source').textContent='Public charts · no Angel One'
+ $('market').textContent='NSE · cash & indices'
+ $('view').innerHTML=`
+ <section class="card pad">
+ <form id="lookup"><label for="ticker" class="kicker">NSE</label><input id="ticker" list="universe" required maxlength="32" aria-label="NSE symbol"><datalist id="universe"></datalist>
+ <button class="outline">Select symbol</button><select id="interval" aria-label="TradingView interval"><option value="1">1m</option><option value="5">5m</option><option value="15">15m</option><option value="60">1h</option><option value="D">1D</option></select></form>
+ <div class="quicklinks" id="quicklinks"></div>
+ <div class="launch"><span class="kicker">NSE &nbsp; / &nbsp; ${symbol==='NIFTY'||symbol==='BANKNIFTY'?'INDEX':'EQUITY'}</span>
+ <h2 id="activeName"></h2><div class="row">
+ <a class="primary" id="gf" target="_blank" rel="noopener noreferrer">Google Finance · Intraday ↗</a>
+ <a class="outline" id="direct" target="_blank" rel="noopener noreferrer">TradingView · ${tf==='D'?'1D':tf==='60'?'1h':tf+'m'} ↗</a></div>
+ <p class="muted">चार्ट नवीन टॅबमध्ये उघडेल. किंमतीची वेळ तपासा. TradingView डेटा उशिराने दिसू शकतो.</p></div></section>
+ <section class="book" style="margin-top:14px"><article class="card pad"><h2>Futures scanner</h2><p class="muted">Top 3 long &amp; short · volume, OI, VWAP, trend and sector filters.</p><button class="outline" id="feed"></button></article>
+ <article class="card pad"><h2>Sector Flow</h2><p class="muted">Explore sector moves, stock rankings and five-minute candles in Workspace.</p><button id="showFlow" class="outline"></button></article></section>
+ <p class="muted">External charts do not supply the scanner. Quick links are shortcuts, not stock selections.</p>`
+ $('ticker').value=symbol;$('interval').value=tf;$('activeName').textContent=symbol
  for(const name of new Set(['NIFTY','BANKNIFTY',...sectorMap.keys()]))$('universe').append(new Option(name,name))
  for(const name of new Set([...data.rows.filter(()=>!data.demo).map(r=>r.symbol),'NIFTY','BANKNIFTY','RELIANCE','HDFCBANK','SBIN','INFY'])){
   const b=document.createElement('button');b.textContent=name;b.classList.toggle('active',name===symbol)
   b.onclick=()=>publicChart(name);$('quicklinks').append(b)
  }
- $('direct').href='https://in.tradingview.com/chart/?symbol='+encodeURIComponent('NSE:'+symbol)+'&interval='+tf
- $('interval').onchange=e=>{tf=e.target.value;publicChart($('ticker').value.trim().toUpperCase())}
- $('lookup').onsubmit=e=>{e.preventDefault();const key=$('ticker').value.trim().toUpperCase()
-  if(!valid(key)){$('notice').textContent='Enter a valid NSE symbol';return}
-  $('notice').textContent='';publicChart(key)}
- if(local){$('frame').textContent='Select a symbol to open the public chart in a separate tab.';return}
- const frame=document.createElement('iframe')
- frame.id='tv';frame.title='TradingView · '+symbol;frame.src='market-chart.html?symbol='+encodeURIComponent(symbol)+'&interval='+tf
- $('frame').append(frame)
+ const update=()=>{
+  const name=$('ticker').value.trim().toUpperCase(),ok=valid(name)
+  for(const [id,url] of Object.entries({gf:links(name).google,direct:links(name).tv})){
+   if(ok)$(id).href=url;else $(id).removeAttribute('href')
+  }
+  $('activeName').textContent=ok?name:'Select symbol'
+  return ok
+ }
+ update();$('ticker').oninput=update
+ $('interval').onchange=e=>{tf=e.target.value;if(update())publicChart($('ticker').value.trim().toUpperCase())}
+ $('lookup').onsubmit=e=>{e.preventDefault();if(!update())return
+  $('notice').textContent='';publicChart($('ticker').value.trim().toUpperCase())}
+ $('feed').textContent=local?'Scanner status':'Scan CSV / Angel One setup'
+ $('feed').onclick=()=>{if(local){page=5;render()}else $('modal').showModal()}
+ $('showFlow').textContent=data.market.length||local?'View sector flow':'Preview synthetic demo'
+ $('showFlow').onclick=()=>{if(!local&&!data.market.length)$('example').click();else{page=5;render()}}
 }
 const avg=xs=>xs.reduce((a,b)=>a+b,0)/xs.length
 function strength(bars){
