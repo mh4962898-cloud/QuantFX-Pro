@@ -4,6 +4,7 @@ import ipaddress
 import io
 import json
 import math
+import re
 import socket
 import threading
 import time
@@ -14,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from statistics import mean
+from urllib.error import HTTPError
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -70,6 +72,28 @@ def instruments(records, today):
     return contracts
 
 
+class FeedError(ValueError):
+    """Only fixed labels and validated broker codes may reach the dashboard."""
+
+
+def diagnostic(exc):
+    if isinstance(exc, FeedError):
+        return str(exc)
+    if isinstance(exc, HTTPError):
+        return 'HTTP '+str(exc.code)
+    if isinstance(exc, TimeoutError):
+        return 'timeout'
+    if isinstance(exc, OSError):
+        return 'network error'
+    if isinstance(exc, json.JSONDecodeError):
+        return 'invalid JSON'
+    return 'missing or invalid data'
+
+
+def blocked(exc):
+    return diagnostic(exc) in {'HTTP 401','HTTP 403','HTTP 429','AG8001','AG8002','AG8003'}
+
+
 class Broker:
     name = 'Angel One'
 
@@ -101,11 +125,12 @@ class Broker:
         req = Request(API + route, json.dumps(body).encode(), self.headers)
         with self.client.open(req, timeout=8) as response:
             obj = json.load(response)
-        if not obj.get('status'):
-            raise ValueError('SmartAPI rejected request')
+        if obj.get('status') is not True:
+            code = str(obj.get('errorcode',''))
+            raise FeedError(code if re.fullmatch(r'A[A-Z][0-9]{4}',code) else 'SmartAPI rejected request')
         return obj['data']
 
-    def history(self, token, end, oi=False, index=False, review=False):
+    def history(self, token, end, oi=False, index=False, review=False, interval="FIVE_MINUTE"):
         start = end.replace(hour=9, minute=15)
         if review and index:
             start -= timedelta(days=14)
@@ -114,7 +139,7 @@ class Broker:
         return self.post('secure/angelbroking/historical/v1/' +
                          ('getOIData' if oi else 'getCandleData'), {
             'exchange': 'NSE' if index else 'NFO', 'symboltoken': token,
-            'interval': 'FIVE_MINUTE', 'fromdate': start.strftime('%Y-%m-%d %H:%M'),
+            'interval': interval, 'fromdate': start.strftime('%Y-%m-%d %H:%M'),
             'todate': (end-timedelta(minutes=1)).strftime('%Y-%m-%d %H:%M')})
 
 
@@ -146,7 +171,7 @@ class Dhan:
         with build_opener().open(DHAN_MASTER, timeout=35) as response:
             return dhan_contracts(csv.DictReader(io.TextIOWrapper(response,encoding='utf-8-sig')),today)
 
-    def history(self, token, end, oi=False, index=False, review=False):
+    def history(self, token, end, oi=False, index=False, review=False, interval="FIVE_MINUTE"):
         if oi:
             return self.oi[(token,end)]
         start = end.replace(hour=9,minute=15)
@@ -158,7 +183,8 @@ class Dhan:
             start -= timedelta(days=7)
         payload = dict(securityId='13' if index else str(token),
                        exchangeSegment='IDX_I' if index else 'NSE_FNO',
-                       instrument='INDEX' if index else 'FUTSTK',interval=5,oi=not index and not review,
+                       instrument='INDEX' if index else 'FUTSTK',
+                       interval=1 if interval=="ONE_MINUTE" else 5,oi=not index and not review,
                        fromDate=start.strftime('%Y-%m-%d %H:%M:%S'),
                        toDate=end.strftime('%Y-%m-%d %H:%M:%S'))
         raw = self.request('charts/intraday',payload)
@@ -182,11 +208,13 @@ class Dhan:
 
 
 def stamp(s):
-    t = datetime.fromisoformat(s)
+    # Python 3.10 requires a colon in numeric UTC offsets.
+    s = re.sub(r'([+-][0-9]{2})([0-9]{2})$', r'\1:\2', s)
+    t = datetime.fromisoformat(s.removesuffix('Z')+'+00:00' if s.endswith('Z') else s)
     return t.astimezone(IST) if t.tzinfo else t.replace(tzinfo=IST)
 
 
-def candles(data, end):
+def candles(data, end, step=STEP):
     start = end.replace(hour=9, minute=15)
     bars = []
     prev = None
@@ -201,9 +229,42 @@ def candles(data, end):
         prev = t
         bars.append((t,o,h,l,c,v))
     day = [x for x in bars if x[0]>=start]
-    if len(day)*STEP != end-start or any(x[0]!=start+i*STEP for i,x in enumerate(day)):
+    if len(day)*step != end-start or any(x[0]!=start+i*step for i,x in enumerate(day)):
         raise ValueError('Missing session candles')
     return bars, day
+
+
+def live_index(api, end):
+    # Empty responses on both intervals retain the holiday review path.
+    empty = True
+    for minute in (False, True):
+        try:
+            options = {'interval':'ONE_MINUTE'} if minute else {}
+            raw = api.history('99926000',end,index=True,**options)
+            if not raw:
+                continue
+            empty = False
+            rows = [list(r) for r in raw]
+            for row in rows:
+                if len(row)==6 and row[5] is None:
+                    row[5] = 0  # Spot index volume is unused.
+            if not minute:
+                candles(rows,end)
+                return rows, ''
+            _, bars = candles(rows,end,timedelta(minutes=1))
+            result = []
+            for i in range(0,len(bars),5):
+                group = bars[i:i+5]
+                result.append([group[0][0].isoformat(),group[0][1],max(b[2] for b in group),
+                               min(b[3] for b in group),group[-1][4],sum(b[5] for b in group)])
+            candles(result,end)
+            return result, ''
+        except (ValueError,TypeError,KeyError,IndexError,OverflowError,OSError) as exc:
+            if blocked(exc) or api.stopped.is_set():
+                raise
+            empty = False
+            reason = diagnostic(exc)
+    return ([], '') if empty else ([], reason)
 
 
 def directional_strength(bars, period=14):
@@ -280,12 +341,15 @@ def oi_change(data, end):
         return round(100*(b/a-1),3)
 
 
-def scan(api, contracts, sectors, end, index_records=None):
+def scan(api, contracts, sectors, end, index_records=None, paused=""):
     base = dict(asof=end.strftime('%H:%M'), expires=(end+STEP).timestamp()*1000,
                 total=len(contracts), rows=[], checked=0, errors=0)
-    publish(api,**base,status='Checking Nifty 50')
-    _, idx = candles(index_records if index_records is not None else api.history('99926000',end,index=True),end)
-    benchmark = idx[-1][4]/idx[0][1]-1
+    if paused:
+        base.update(paused=True,market=[],sectors=[])
+    else:
+        publish(api,**base,status='Checking Nifty 50')
+        _, idx = candles(index_records if index_records is not None else api.history('99926000',end,index=True),end)
+        benchmark = idx[-1][4]/idx[0][1]-1
     groups = defaultdict(dict)
     candidates = []
     market = []
@@ -298,15 +362,25 @@ def scan(api, contracts, sectors, end, index_records=None):
             sector = sectors.get(name)
             if sector:
                 groups[sector][name] = day[-1][4]/day[0][1]-1
-            item = signal(bars,day,tick,benchmark)
+            item = None if paused else signal(bars,day,tick,benchmark)
             if sector and item:
                 candidates.append(dict(item,name=name,sector=sector,expiry=str(expiry)))
             base['checked'] += 1
-        except Exception:
+        except Exception as exc:
+            if blocked(exc) or api.stopped.is_set():
+                raise
             base['errors'] += 1
-        publish(api,**base,status='Scanning futures')
-        if base['errors']>=8 and not base['checked']:
-            raise ValueError()
+            if base['errors']>=8 and not base['checked']:
+                raise FeedError('futures · '+diagnostic(exc)) from exc
+        if paused and (len(market)<2 or len(market)%10==0):
+            base.update(market=list(market),sectors=[(k,sectors[k]) for k,_ in market if k in sectors])
+        publish(api,**base,status=paused or 'Scanning futures')
+    if paused:
+        if now()>=end+STEP:
+            raise TimeoutError()
+        base.update(market=market,sectors=[(k,sectors[k]) for k,_ in market if k in sectors])
+        publish(api,**base,status=paused)
+        return
     picks = {'LONG': [], 'SHORT': []}
     for item in sorted(candidates,key=lambda x:-x['rv']):
         if now()>=end+STEP:
@@ -461,8 +535,8 @@ def run(api):
                     continue
                 previous = end
                 stage = 'current Nifty candles'
-                records = api.history('99926000',end,index=True)
-                holiday = not records or not any(stamp(r[0]).date()==t.date() for r in records)
+                records, failure = live_index(api,end)
+                holiday = not records and not failure
                 if not holiday:
                     reviewed = None
                     retry_after = 0
@@ -475,7 +549,8 @@ def run(api):
                             raise ValueError()
                         loaded = t.date()
                     stage = 'live scan'
-                    scan(api, contracts, sectors, end, records)
+                    paused = 'Nifty unavailable · '+failure+' · picks paused' if failure else ''
+                    scan(api, contracts, sectors, end, records, paused)
             if holiday or not live_window(t):
                 key = (session_cutoff(t),holiday)
                 if key!=reviewed and time.monotonic()>=retry_after:
@@ -484,12 +559,12 @@ def run(api):
                         reviewed = key
                     else:
                         retry_after = time.monotonic()+300
-        except Exception:
+        except Exception as exc:
             if api.stopped.is_set():
                 return
             reviewed = None
             retry_after = time.monotonic()+120 if stage=='historical candles' else 0
-            publish(api,status='Unavailable · '+stage+' · check API data access and session',rows=[])
+            publish(api,status='Unavailable · '+stage+' · '+diagnostic(exc)+' · check data access and session',rows=[])
         api.stopped.wait(2)
 
 
